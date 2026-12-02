@@ -9,7 +9,7 @@ export interface AppConfig { factorioUserDir: string; rcon: RconSettings }
 export interface Settings { rcon: RconSettings }
 export type ConfigDiagnostic = { ok: true; config: AppConfig } | { ok: false; error: string };
 export const configDir = () => path.join(os.homedir(), ".config", "factorio-codex");
-export const configPath = () => path.join(configDir(), "config.json");
+export const configPath = () => process.env.FACTORIO_CODEX_CONFIG ?? path.join(configDir(), "config.json");
 export const dataDir = () => process.env.XDG_DATA_HOME
   ? path.join(process.env.XDG_DATA_HOME, "factorio-codex")
   : path.join(os.homedir(), ".local", "share", "factorio-codex");

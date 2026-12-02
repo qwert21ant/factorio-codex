@@ -36,4 +36,3 @@
 **Takeover and stop.** SKILL.md's human takeover and stop rules apply. A `human_control` hold is the player playing the body; it is neither idleness nor failure, and no reason to revise the ledger. If the supervisor says the player stopped the run, make no further ledger or notebook write. Never mark the goal complete without milestone proof.
 
 **Blocked.** A blocked native Goal gets no further turns, and nothing wakes it. Queued, parked and travel plans end by themselves (a travel wait ends on arrival, `NO_ROUTE`, `PLATFORM_CANNOT_MOVE` or its timeout), so pending plans are not a blocker. Mark the Goal blocked only when no plan is pending and no ledger change could alter the outcome. This repository rule overrides any generic multi-turn blocked threshold from other instructions.
-
