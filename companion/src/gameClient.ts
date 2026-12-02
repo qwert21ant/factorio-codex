@@ -37,13 +37,18 @@ export async function gameClient(args: string[]) {
     }));
     async function call(name: string, parameters: Record<string, unknown>) {
       const result = await client.callTool({ name, arguments: parameters });
-      if (result.isError) throw new Error(JSON.stringify(result.content));
       const structured = result.structuredContent;
-      return structured && typeof structured === "object" && !Array.isArray(structured)
+      const data: Record<string, unknown> = structured && typeof structured === "object" && !Array.isArray(structured)
         ? structured as Record<string, unknown> : { content: result.content };
+      // The pilot flags failed and cancelled plans as MCP errors but still
+      // returns a valid terminal plan record with per-step outcomes.
+      if (result.isError && !(wait && data.plan_id === id && data.terminal === true)) {
+        throw new Error(JSON.stringify(data));
+      }
+      return data;
     }
     if (!wait) {
-      console.log(JSON.stringify(await call(command === "plan" ? "queue_plan" : action!, params)));
+      console.log(JSON.stringify(await call(command === "plan" ? "queue_plan" : action, params)));
       return;
     }
     for (;;) {
