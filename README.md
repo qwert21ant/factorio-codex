@@ -36,6 +36,30 @@ cutoff. The normal two-brain setup remains the default.
 
 Run `serve-http --role pilot` with `FACTORIO_MCP_TOKEN_FILE` set. The authenticated Streamable HTTP endpoint is `/mcp`, bound to loopback by default. Set `FACTORIO_MCP_HOST` and `FACTORIO_MCP_PORT` for a container. Requests share a single RCON bridge and pilot writer generation. For unattended surface play the panel opts into a persistent server-owned character through the admin-only `agentic.enable_server_body` remote interface. Native-client play remains available in separate saves. Planet-to-planet travel requiring a LuaPlayer is not supported with the standalone character.
 
+### Game CLI over HTTP
+
+After building the companion, use its `factorio-codex` executable (or
+`node companion/dist/cli.js`). Set `FACTORIO_MCP_URL` or put the endpoint
+in `~/.config/factorio-mcp/url`. The default is `http://127.0.0.1:8081/mcp`.
+The client reads the bearer token from `FACTORIO_MCP_TOKEN_FILE` or
+`~/.config/factorio-mcp/token`.
+
+```sh
+factorio-codex call connect_status
+echo '{"sections":["power"]}' | factorio-codex call factory_status -
+factorio-codex plan submit plan.json
+factorio-codex plan wait 42
+```
+
+`call` and `plan submit` accept a tool argument object as a JSON file or via
+stdin. Supply the same object used by `queue_plan` (including its `steps`)
+to submit a plan once. Each command prints one JSON result on stdout.
+Keep the returned plan ID to resume waiting after a disconnect. A completed
+plan exits with 0. A partial, failed or cancelled plan prints its status and
+first unsuccessful step and exits with 2. Client and tool errors go to stderr
+and exit with 1.
+
+
 ## Quickstart
 
 You need Factorio 2.0 with Space Age, Node.js 22.12 or newer, and the
