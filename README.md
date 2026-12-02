@@ -1,6 +1,6 @@
 # Factorio Codex
 
-Current release: **0.38.1**.
+Current release: **0.39.0**.
 
 Factorio Codex shows how Codex bots think about and architect a Factorio
 factory. Two reasoning sessions plan and direct one physical character named
@@ -31,6 +31,10 @@ left for later).
 The owner can explicitly run a [fresh twenty-minute benchmark campaign](docs/BENCHMARK-CAMPAIGN.md)
 with one to four reasoning sessions, varied GPT-6 profiles and a fixed native
 cutoff. The normal two-brain setup remains the default.
+
+## Panel integration
+
+Run `serve-http --role pilot` with `FACTORIO_MCP_TOKEN_FILE` set. The authenticated Streamable HTTP endpoint is `/mcp`, bound to loopback by default. Set `FACTORIO_MCP_HOST` and `FACTORIO_MCP_PORT` for a container. Requests share a single RCON bridge and pilot writer generation. For unattended surface play the panel opts into a persistent server-owned character through the admin-only `agentic.enable_server_body` remote interface. Native-client play remains available in separate saves. Planet-to-planet travel requiring a LuaPlayer is not supported with the standalone character.
 
 ## Quickstart
 
@@ -235,7 +239,7 @@ independent of MCP startup and tool timeouts. Verify the effective configuration
 and reconcile accepted plans after a stream failure as described in
 [role launch validation](docs/LIVE-VALIDATION.md#launch-the-role-sessions).
 
-The read-only surface registers only the 23 read-only tools; the four that
+The read-only surface registers only the 25 read-only tools; the four that
 build (`build_layout`, `connect_entities`, `blueprint_place`, `place_tiles`)
 are dry runs there. Fast mode for the pilot is optional; set the pilot's
 `fast` in `run-identity.json` to what you actually run.
@@ -463,7 +467,7 @@ replacement.
 
 ## MCP tools
 
-The full surface has 54 tools; the read-only surface used by the strategist has 23.
+The full surface has 56 tools; the read-only surface used by the strategist has 25.
 Every read-only result carries `fifo` (`active_plan_id`, `queue_depth`,
 `idle_seconds`, `human_control`). Heavy reads (`map_summary`, a full
 `observe_local`, route and site searches, dry runs, blueprint capture and

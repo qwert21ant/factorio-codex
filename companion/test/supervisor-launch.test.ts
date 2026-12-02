@@ -27,7 +27,7 @@ it("carries the documented supervisor launch through CLI role selection into bot
   vi.resetModules();
   await import("../src/cli.js");
   await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
-  expect(start).toHaveBeenCalledWith("full", undefined, "supervisor");
+  expect(start).toHaveBeenCalledWith("full", undefined, "supervisor", false);
 
   const [surface, , role] = start.mock.calls[0]!;
   const handlers: Record<string, (args: any) => Promise<unknown>> = {};
@@ -49,5 +49,5 @@ it("keeps the shared roleless solo configuration unidentified through CLI select
   vi.resetModules();
   await import("../src/cli.js");
   await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
-  expect(start).toHaveBeenCalledWith("full", undefined, "unknown");
+  expect(start).toHaveBeenCalledWith("full", undefined, "unknown", false);
 });

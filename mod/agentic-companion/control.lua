@@ -32,6 +32,7 @@ local build = require("scripts.actions.build")
 local timing = require("scripts.profiler")
 local benchmark = require("scripts.benchmark")
 local errors = require("scripts.errors")
+local belt_meter = require("scripts.belt_meter")
 local watches = require("scripts.watches")
 local journal = require("scripts.journal")
 benchmark.on_freeze = thoughts.refresh
@@ -123,6 +124,8 @@ rpc.register("ping", read(function()
   }
 end))
 rpc.register("spawn_companion", companion.connect)
+rpc.register("measure_belt", read(belt_meter.start))
+rpc.register("belt_measurement", read(belt_meter.result))
 -- Heavy reads are jobs (jobs.lua): the RPC answers at once with the result
 -- when it fits what is left of this tick's work, else with {job_id,
 -- job_status = "pending"}; get_job {job_id} then returns it once done.
@@ -207,6 +210,7 @@ thoughts.register_rpcs(rpc)
 -- get_chunk is registered inside rpc.lua itself.
 
 remote.add_interface("agentic", {
+  enable_server_body = companion.enable_server_body,
   rpc = function(method, params_json)
     rpc.dispatch(method, params_json)
   end,
@@ -290,6 +294,7 @@ end
 -- and read jobs share one allowance with the build search.
 local function tick(event)
   if benchmark.on_tick(event.tick) then jobs.on_tick(); return end
+  belt_meter.tick(event.tick)
   tasks.on_tick(event)
   registry.on_tick(event.tick)
   -- Patch work starts the tick after the registry is ready, never on the

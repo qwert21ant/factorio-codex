@@ -30,7 +30,7 @@ async function main(): Promise<void> {
   if (command !== "doctor") assertNodeRuntime();
   if (command === "setup") return runWizard();
   if (command === "doctor") return runDoctor(resolveSettings(), { json: values.json });
-  if (command === "mcp") {
+  if (command === "mcp" || command === "serve-http") {
     const surface = values.surface ?? "full";
     if (surface !== "full" && surface !== "read-only") throw new Error("mcp --surface must be full or read-only");
     // The session launcher names the role; cancels this process makes carry it.
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
     if (!(SESSION_ROLES as readonly string[]).includes(role)) throw new Error(`mcp --role must be one of ${SESSION_ROLES.join(", ")}`);
     if ((role === "strategist" || role === "advisor") && surface !== "read-only")
       throw new Error(`${role} requires the read-only MCP surface`);
-    return runMcpServer(surface, undefined, role as SessionRole);
+    return runMcpServer(surface, undefined, role as SessionRole, command === "serve-http");
   }
   if (command === "ledger-apply") {
     if (values.schema) { console.log(packageContract()); return; }

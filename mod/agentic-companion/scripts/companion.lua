@@ -18,6 +18,7 @@ local human_inputs = require("scripts.human_inputs")
 local plain_error = require("scripts.errors").plain
 
 local M = {}
+M.enable_server_body = require("scripts.server_body")
 
 local CODEX_LABEL = "Codex"
 local COLOR = { r = 0.30, g = 0.79, b = 0.69, a = 1 }
@@ -104,6 +105,12 @@ end
 function M.body()
   local ok, body = pcall(function()
     local rec = storage.companion
+    if rec and rec.server_owned then
+      local entity = rec.entity
+      if not valid(entity) then return { state = "dead" } end
+      return { state = "on_surface", character = entity, entity = entity, position = entity.position,
+        force = entity.force, surface = entity.surface, surface_ref = M.surface_ref(entity.surface) }
+    end
     local player = rec and get_player(rec.player_index)
     if not (player and player.valid ~= false and player.name == CODEX_LABEL) then return { state = "absent" } end
     if not player.connected then return { state = "disconnected", player = player } end
@@ -171,6 +178,7 @@ end
 -- physical surface (the hub aboard, the pod in transit), while leaving the
 -- native Codex player's physical movement untouched.
 function M.follow_spectators()
+  if storage.companion and storage.companion.server_owned then return end
   local spectator = defines.controllers.spectator
   local anchor
   for _, player in pairs(game.connected_players) do
@@ -186,6 +194,7 @@ end
 function M.get()
   local rec = storage.companion
   local ent = rec and rec.entity
+  if rec and rec.server_owned then return valid(ent) and ent or nil end
   if not ent then return nil end
   local player = get_player(rec.player_index)
   if on_surface(player, rec) and player.character == ent then
@@ -417,6 +426,7 @@ local function make_viewer(player)
 end
 
 function M.on_player_available(event)
+  if storage.companion and storage.companion.server_owned then return end
   local player = get_player(event.player_index)
   if not player then return end
   if player.name == CODEX_LABEL then
@@ -523,6 +533,10 @@ end
 function M.update_map_tag()
   local rec = storage.companion
   if rec then
+    if rec.server_owned and valid(rec.entity) then
+      local p = rec.entity.position
+      rec.entity.force.chart(rec.entity.surface, {{p.x-32,p.y-32},{p.x+32,p.y+32}})
+    end
     local anchor = rec.entity and rec.entity.valid and M.body() or nil
     local ent = anchor and anchor.entity
     local alive = ent and ent.valid
@@ -562,7 +576,9 @@ end
 -- connect_status: the body's position and state. Aboard or in transit the
 -- player is connected with the body away (the anchor's position).
 function M.connect()
-  local existing = M.get()
+  if storage.companion and storage.companion.server_owned and not valid(storage.companion.entity) then
+    M.enable_server_body()
+  end  local existing = M.get()
   if existing then
     return { position = { x = existing.position.x, y = existing.position.y }, body = M.body_summary() }
   end

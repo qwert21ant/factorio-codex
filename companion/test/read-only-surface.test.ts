@@ -12,7 +12,7 @@ describe("strategist read-only MCP surface", () => {
     const names: string[] = [];
     registerMcpTools({ registerTool(name) { names.push(name); } }, async () => ({} as Bridge), validConfig, "read-only");
     expect(names.sort()).toEqual([...READ_ONLY_TOOLS].sort());
-    expect([...READ_ONLY_TOOLS].sort()).toEqual(["activity_log", "blueprint_describe", "blueprint_export", "blueprint_list",
+    expect([...READ_ONLY_TOOLS].sort()).toEqual(["measure_belt", "belt_measurement", "activity_log", "blueprint_describe", "blueprint_export", "blueprint_list",
       "blueprint_place", "build_layout", "can_place", "connect_entities", "connect_status",
       "describe_prototype", "factory_status", "find_placement", "inspect_entity", "map_summary", "next_event", "observe_local",
       "place_tiles", "plan_status", "platform_status", "production_requirements", "progression_status", "set_watch", "clear_watch"].sort());
@@ -22,7 +22,7 @@ describe("strategist read-only MCP surface", () => {
     const handlers: Record<string, (args: any) => Promise<any>> = {};
     const schemas: Record<string, any> = {};
     const call = vi.fn(async (method: string) => {
-      if (method === "ping") return { protocol_version: 29, mod_version: "0.38.1", factorio_version: "2.0.77",
+      if (method === "ping") return { protocol_version: 29, mod_version: "0.39.0", factorio_version: "2.0.77",
         tick: 12, companion_exists: false, companion_ever_created: false, companion_dead: false };
       if (method === "observe_local") return { tick: 12, entities: [], resource_patches: [], ground_items: [] };
       if (method === "inspect") return { tick: 12, entities: [{ name: "iron-chest", position: { x: 400.5, y: 0.5 }, remote: true }] };

@@ -10,15 +10,15 @@ const validConfig = () => ({ ok: true, config: { factorioUserDir: "/factorio", r
 describe("protocol v29 DTO and tool registry", () => {
   it("declares v29 and the exact accepted RPC surface", () => {
     expect(PROTOCOL_VERSION).toBe(29);
-    expect(MCP_SERVER_VERSION).toBe("0.38.1");
-    expect(RPC_METHODS).toHaveLength(46);
+    expect(MCP_SERVER_VERSION).toBe("0.39.0");
+    expect(RPC_METHODS).toHaveLength(48);
     expect(RPC_METHODS).not.toContain("build_block");
     expect(RPC_METHODS).toEqual(expect.arrayContaining(["find_placement", "map_summary", "production_requirements", "run_snapshot", "connect_entities",
       "factory_status", "activity_log", "event_state", "build_layout", "say", "say_now", "get_job",
       "blueprint_capture", "blueprint_create", "blueprint_list", "blueprint_describe", "blueprint_delete", "blueprint_export", "blueprint_place", "place_tiles", "platform_status", "create_platform", "set_requests", "configure_entity", "set_recipe", "set_platform_route", "travel", "set_watch", "clear_watch"]));
   });
 
-  it("registers exactly 54 tools, none of them build_block, and forwards exact v29 payloads", async () => {
+  it("registers exactly 56 tools, none of them build_block, and forwards exact v29 payloads", async () => {
     const handlers: Record<string, (args: any) => Promise<any>> = {};
     const schemas: Record<string, any> = {};
     const call = vi.fn(async (method: string) => method === "connect_entities"
@@ -26,7 +26,7 @@ describe("protocol v29 DTO and tool registry", () => {
       : { method });
     const enqueueAndWaitResult = vi.fn(async () => ({ status: "done" as const, detail: "done" }));
     registerMcpTools({ registerTool(name: string, config: any, handler: (args: any) => Promise<any>) { handlers[name] = handler; schemas[name] = config.inputSchema; } }, async () => ({ call, enqueueAndWaitResult } as unknown as Bridge), validConfig);
-    expect(Object.keys(handlers)).toHaveLength(54);
+    expect(Object.keys(handlers)).toHaveLength(56);
     expect(Object.keys(handlers)).not.toContain("build_block");
 
     const find = schemas.find_placement.parse({ item: "offshore-pump", preferred: { x: 1, y: 2 } });
@@ -615,7 +615,7 @@ describe("protocol v29 DTO and tool registry", () => {
     const aboard = { state: "aboard_platform", surface_ref: "platform:3", platform_name: "Orbit" };
     const handlers: Record<string, (args: any) => Promise<any>> = {};
     const call = vi.fn(async (method: string) => method === "ping"
-      ? { protocol_version: 29, mod_version: "0.38.1", factorio_version: "2.0.77", tick: 5, companion_exists: true,
+      ? { protocol_version: 29, mod_version: "0.39.0", factorio_version: "2.0.77", tick: 5, companion_exists: true,
         companion_ever_created: true, companion_dead: false, body: aboard }
       : { tick: 5, lines: [], fifo: { active_plan_id: 12, queue_depth: 1, idle_seconds: 0, body: aboard } });
     registerMcpTools({ registerTool(name: string, _config: any, handler: (args: any) => Promise<any>) { handlers[name] = handler; } },
@@ -629,7 +629,7 @@ describe("protocol v29 DTO and tool registry", () => {
     // Riding up, the pod is still over the planet it left; the trip's destination is bound_for.
     const riding = { state: "in_transit", surface_ref: "nauvis", bound_for: "platform:3" };
     call.mockImplementation(async (method: string) => method === "ping"
-      ? { protocol_version: 29, mod_version: "0.38.1", factorio_version: "2.0.77", tick: 6, companion_exists: true,
+      ? { protocol_version: 29, mod_version: "0.39.0", factorio_version: "2.0.77", tick: 6, companion_exists: true,
         companion_ever_created: true, companion_dead: false, body: riding } : {});
     expect((await handlers.connect_status({})).content[0].text)
       .toBe("Connected; the body is in a cargo pod (now over nauvis), bound for platform:3");

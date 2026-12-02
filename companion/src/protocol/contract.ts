@@ -8,6 +8,8 @@ export const RPC_METHODS = [
   "spawn_companion",
   "observe_local",
   "inspect",
+  "measure_belt",
+  "belt_measurement",
   "start_research",
   "can_place",
   "find_placement",

@@ -1,3 +1,4 @@
+import { serveHttp } from "./http.js";
 import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -98,7 +99,7 @@ export type SessionRole = typeof SESSION_ROLES[number];
 export const READ_ONLY_TOOLS = [
   "connect_status", "map_summary", "progression_status", "production_requirements",
   "describe_prototype", "observe_local", "inspect_entity", "plan_status", "can_place", "find_placement",
-  "factory_status", "activity_log", "next_event", "build_layout", "connect_entities",
+  "measure_belt", "belt_measurement", "factory_status", "activity_log", "next_event", "build_layout", "connect_entities",
   "blueprint_list", "blueprint_describe", "blueprint_export", "blueprint_place", "place_tiles", "platform_status",
   "set_watch", "clear_watch",
 ] as const;
@@ -462,6 +463,8 @@ export function registerMcpTools(
     try { return result(normalizeObservation(await (await bridge()).call("observe_local", { radius, detail }, extra?.signal))); }
     catch (error) { return failure(error); }
   });
+  tools.registerTool("measure_belt", {description: "Start a background sample of arrivals on each transport segment lane. Returns measurement_id and due_tick. Initially present items are excluded.", inputSchema: position.extend({surface:surfaceRef.optional(), duration_ticks:z.number().int().min(2).max(7200)})}, p => rpc("measure_belt",p));
+  tools.registerTool("belt_measurement", {description: "Read a measurement by ID: status, ticks, and per-item left/right counts. Items/min = count * 3600 / elapsed ticks.", inputSchema:z.object({measurement_id:z.number().int().positive()})}, p => rpc("belt_measurement",p));
   // Belts, inserter hands and belt traces (belt_trace.lua): readings only.
   // Inserter throughput: prototype arithmetic, an upper bound.
   const inserterRate = " An inserter gives max_items_per_second: an upper bound from its rotation and extension speed, pickup and"
@@ -879,15 +882,19 @@ export async function runMcpServer(
   surface: McpSurface = "full",
   configDiagnostic: () => ConfigDiagnostic = diagnoseConfig,
   role: SessionRole = "unknown",
+  http = false,
 ): Promise<void> {
   const instructions = surface === "read-only"
     ? "Read Factorio state without moving, mutating, queueing, cancelling, or controlling the Codex character."
     : "Control one physical Factorio character named Codex. queue_plan returns immediately, while run_plan and single physical tools hold the only physical slot until they finish. Wait with next_event instead of polling. Never use screenshots or screen capture.";
-  const server = new McpServer({ name: "factorio-codex", version: MCP_SERVER_VERSION }, { instructions });
   const pilot = surface === "full" && role === "pilot";
   const writer = surface === "full" && (role === "pilot" || role === "supervisor") ? role : undefined;
   const bridge = createBridgeProvider(configDiagnostic, undefined, writer);
-  registerMcpTools(server as unknown as ToolRegistrar, bridge, configDiagnostic, surface, currentRunDir, role);
+  const makeServer = () => {
+    const server = new McpServer({ name: "factorio-codex", version: MCP_SERVER_VERSION }, { instructions });
+    registerMcpTools(server as unknown as ToolRegistrar, bridge, configDiagnostic, surface, currentRunDir, role);
+    return server;
+  };
   if (pilot) {
     // The pilot claims its writer generation as it starts (or at its first
     // connection, when the game is not up yet).
@@ -897,5 +904,6 @@ export async function runMcpServer(
     const packages = createPackageQueue(currentRunDir, bridge);
     setInterval(() => { void packages.tick(); }, 1_000).unref();
   }
-  await server.connect(new StdioServerTransport());
+  if (http) return serveHttp(makeServer);
+  await makeServer().connect(new StdioServerTransport());
 }
