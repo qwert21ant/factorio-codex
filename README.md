@@ -45,11 +45,21 @@ The client reads the bearer token from `FACTORIO_MCP_TOKEN_FILE` or
 `~/.config/factorio-mcp/token`.
 
 ```sh
+factorio-codex schema inspect_entity
+factorio-codex schema queue_plan build_layout
 factorio-codex call connect_status
 echo '{"sections":["power"]}' | factorio-codex call factory_status -
 factorio-codex plan submit plan.json
 factorio-codex plan wait 42
 ```
+
+`schema <tool>` reads the input contract from the running panel. For tools with
+a plan-step union it prints the top-level fields, constraints and available
+action names. Add an action name for its exact step schema, or use `--full`
+for the complete input JSON Schema. Tool errors normally include a short
+reason and, where available, the plan ID, step, action and error code.
+Use `call ... --full` for the original error payload, or `plan wait ... --full`
+for full details of the first unsuccessful step.
 
 `call` and `plan submit` accept a tool argument object as a JSON file or via
 stdin. Supply the same object used by `queue_plan` (including its `steps`)

@@ -1,3 +1,4 @@
+import { planSummary, schemaView, shortText, toolError } from "./gameCliOutput.js";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -14,15 +15,15 @@ function argumentsFrom(source: string | undefined): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-export async function gameClient(args: string[]) {
+export async function gameClient(args: string[], full = false) {
   const [command, action, input] = args;
   const wait = command === "plan" && action === "wait";
   if (!action || args.length > 3 || (command === "plan" && !wait && action !== "submit")) {
-    throw new Error("Usage: call <tool> [file|-] or plan submit [file|-] or plan wait <id>");
+    throw new Error("Usage: schema <tool> [action] or call <tool> [file|-] or plan submit [file|-] or plan wait <id>");
   }
   const id = Number(input);
   if (wait && (!Number.isSafeInteger(id) || id < 1)) throw new Error("Expected positive plan ID");
-  const params = wait ? {} : argumentsFrom(input);
+  const params = wait || command === "schema" ? {} : argumentsFrom(input);
   const config = join(homedir(), ".config", "factorio-mcp");
   const urlFile = join(config, "url");
   const url = new URL(process.env.FACTORIO_MCP_URL ?? (existsSync(urlFile)
@@ -35,6 +36,19 @@ export async function gameClient(args: string[]) {
     await client.connect(new StreamableHTTPClientTransport(url, {
       requestInit: { headers: { authorization: "Bearer " + token }, redirect: "error" },
     }));
+    if (command === "schema") {
+      let cursor: string | undefined;
+      do {
+        const page = await client.listTools({ cursor });
+        const tool = page.tools.find(tool => tool.name === action);
+        if (tool) {
+          console.log(JSON.stringify(schemaView(tool.inputSchema, input, full)));
+          return;
+        }
+        cursor = page.nextCursor;
+      } while (cursor);
+      throw new Error("Unknown MCP tool: " + action);
+    }
     async function call(name: string, parameters: Record<string, unknown>) {
       const result = await client.callTool({ name, arguments: parameters });
       const structured = result.structuredContent;
@@ -43,24 +57,26 @@ export async function gameClient(args: string[]) {
       // The pilot flags failed and cancelled plans as MCP errors but still
       // returns a valid terminal plan record with per-step outcomes.
       if (result.isError && !(wait && data.plan_id === id && data.terminal === true)) {
-        throw new Error(JSON.stringify(data));
+        console.error(JSON.stringify(full ? data : toolError(data)));
+        process.exitCode = 1;
+        return undefined;
       }
       return data;
     }
     if (!wait) {
-      console.log(JSON.stringify(await call(command === "plan" ? "queue_plan" : action, params)));
+      const data = await call(command === "plan" ? "queue_plan" : action, params);
+      if (data) console.log(JSON.stringify(data));
       return;
     }
     for (;;) {
       const p = await call("plan_status", { plan_id: id, wait_until: "terminal", timeout_seconds: 25 });
-      if (p.plan_id !== id) throw new Error("Unexpected plan_status response: " + JSON.stringify(p));
+      if (!p) return;
+      if (p.plan_id !== id) throw new Error("Unexpected plan_status response for plan " + id);
       if (["queued", "running", "waiting"].includes(String(p.status))) continue;
       if (!["completed", "partial", "failed", "cancelled"].includes(String(p.status))) {
-        throw new Error("Unknown plan status: " + JSON.stringify(p));
+        throw new Error("Unknown plan status: " + shortText(p.status));
       }
-      const failure = Array.isArray(p.outcomes) && p.outcomes.find(row => row.status !== "completed");
-      console.log(JSON.stringify({ plan_id: id, status: p.status, completed_steps: p.completed_steps,
-        total_steps: p.total_steps, first_failure: failure || null, summary: p.summary }));
+      console.log(JSON.stringify(planSummary(p, full)));
       if (p.status !== "completed") process.exitCode = 2;
       return;
     }
