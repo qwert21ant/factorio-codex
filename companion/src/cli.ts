@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { shortText } from "./gameCliOutput.js";
-import { gameClient } from "./gameClient.js";
+import {groups} from "./gameCommands.js";
+import { gameClient, gameHelp } from "./gameClient.js";
 import { parseArgs } from "node:util";
 import { resolveSettings } from "./config.js";
 import { runDoctor } from "./doctor.js";
@@ -13,9 +14,20 @@ import { createServerSave, serverTimelapse, startServer, stopServer } from "./se
 import fs from "node:fs";
 import { addConfiguration, initializeCampaign, nextTrial, readCampaign, recordTrial, setCampaignStatus } from "./runs/campaign.js";
 
-const HELP = `factorio-codex — text-only Factorio control for Codex\n\nUsage:\n  factorio-codex schema <tool> [step-action] [--full]\n  factorio-codex call <tool> [file|-]\n  factorio-codex plan submit [file|-] | plan wait <id>\n  factorio-codex setup\n  factorio-codex doctor [--json]\n  factorio-codex mcp [--surface full|read-only] [--role pilot|strategist|advisor|supervisor]\n  factorio-codex ledger-apply --ledger <operations.json>   (stdin: update envelope, or {"init":true,...} for an absent ledger)\n      ${AFTER_PACKAGE_ID_RULE}\n      ${VERIFY_RULE}\n      ${OMITTED_UNQUEUED_RULE}\n  factorio-codex ledger-apply --schema   (prints the update envelope and every update, package and step field, from the schemas ledger-apply checks)\n  factorio-codex runs record --ledger <operations.json> --variant <name> --change <description> [--kind debug|benchmark] [--pilot-rollout <rollout.jsonl>] [--strategist-rollout <rollout.jsonl>]\n  factorio-codex runs continue <run-id> --ledger <operations.json> [--pilot-rollout <rollout.jsonl>] [--strategist-rollout <rollout.jsonl>]\n  factorio-codex runs interrupt <run-id> --reason <reconciliation>\n  factorio-codex runs mark-assisted <run-id> --reason <text>\n  factorio-codex runs compare <baseline-run-id> <candidate-run-id> [--json]\n  factorio-codex campaign init --campaign <campaign.json> --baseline <save.zip> --id <name> --release-sha <sha>\n  factorio-codex campaign next|status|pause|resume --campaign <campaign.json>\n  factorio-codex campaign add --campaign <campaign.json> --profile <configuration.json>\n  factorio-codex campaign record <run-id> --campaign <campaign.json>\n  factorio-codex server create <run-dir> [--seed <n>] [--factorio <path>]\n  factorio-codex server start <run-dir> [--bind <address>] [--factorio <path>]\n  factorio-codex server stop <run-dir>\n  factorio-codex server timelapse start <folder> | status | stop`;
+const HELP = `factorio-codex — text-only Factorio control for Codex\n\n${gameHelp}\n\nAdministration:\n  factorio-codex setup\n  factorio-codex doctor [--json]\n  factorio-codex serve-api\n  factorio-codex ledger-apply --ledger <operations.json>   (stdin: update envelope, or {"init":true,...} for an absent ledger)\n      ${AFTER_PACKAGE_ID_RULE}\n      ${VERIFY_RULE}\n      ${OMITTED_UNQUEUED_RULE}\n  factorio-codex ledger-apply --schema   (prints the update envelope and every update, package and step field, from the schemas ledger-apply checks)\n  factorio-codex runs record --ledger <operations.json> --variant <name> --change <description> [--kind debug|benchmark] [--pilot-rollout <rollout.jsonl>] [--strategist-rollout <rollout.jsonl>]\n  factorio-codex runs continue <run-id> --ledger <operations.json> [--pilot-rollout <rollout.jsonl>] [--strategist-rollout <rollout.jsonl>]\n  factorio-codex runs interrupt <run-id> --reason <reconciliation>\n  factorio-codex runs mark-assisted <run-id> --reason <text>\n  factorio-codex runs compare <baseline-run-id> <candidate-run-id> [--json]\n  factorio-codex campaign init --campaign <campaign.json> --baseline <save.zip> --id <name> --release-sha <sha>\n  factorio-codex campaign next|status|pause|resume --campaign <campaign.json>\n  factorio-codex campaign add --campaign <campaign.json> --profile <configuration.json>\n  factorio-codex campaign record <run-id> --campaign <campaign.json>\n  factorio-codex server create <run-dir> [--seed <n>] [--factorio <path>]\n  factorio-codex server start <run-dir> [--bind <address>] [--factorio <path>]\n  factorio-codex server stop <run-dir>\n  factorio-codex server timelapse start <folder> | status | stop`;
 
 async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  if (groups.includes(args[0] ?? "")) {
+    assertNodeRuntime();
+    try { await gameClient(args); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(args.includes("--full") ? message : shortText(message));
+      process.exitCode = 1;
+    }
+    return;
+  }
   const { values, positionals } = parseArgs({ options: {
     json: { type: "boolean" }, ledger: { type: "string" }, surface: { type: "string" }, role: { type: "string" },
     variant: { type: "string" }, change: { type: "string" }, kind: { type: "string" }, reason: { type: "string" },
@@ -30,26 +42,17 @@ async function main(): Promise<void> {
   const command = positionals[0];
   if (values.help || !command) { console.log(HELP); return; }
   if (command !== "doctor") assertNodeRuntime();
-  if (command === "schema" || command === "call" || command === "plan") {
-    try { await gameClient(positionals, values.full); }
-    catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(values.full ? message : shortText(message));
-      process.exitCode = 1;
-    }
-    return;
-  }
   if (command === "setup") return runWizard();
   if (command === "doctor") return runDoctor(resolveSettings(), { json: values.json });
-  if (command === "mcp" || command === "serve-http") {
+  if (command === "mcp" || command === "serve-api") {
     const surface = values.surface ?? "full";
     if (surface !== "full" && surface !== "read-only") throw new Error("mcp --surface must be full or read-only");
     // The session launcher names the role; cancels this process makes carry it.
-    const role = values.role ?? process.env.FACTORIO_CODEX_ROLE ?? "unknown";
+    const role = values.role ?? process.env.FACTORIO_CODEX_ROLE ?? (command === "serve-api" ? "pilot" : "unknown");
     if (!(SESSION_ROLES as readonly string[]).includes(role)) throw new Error(`mcp --role must be one of ${SESSION_ROLES.join(", ")}`);
     if ((role === "strategist" || role === "advisor") && surface !== "read-only")
       throw new Error(`${role} requires the read-only MCP surface`);
-    return runMcpServer(surface, undefined, role as SessionRole, command === "serve-http");
+    return runMcpServer(surface, undefined, role as SessionRole, command === "serve-api");
   }
   if (command === "ledger-apply") {
     if (values.schema) { console.log(packageContract()); return; }

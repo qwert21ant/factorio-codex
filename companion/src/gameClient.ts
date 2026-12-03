@@ -1,86 +1,139 @@
-import { planSummary, schemaView, shortText, toolError } from "./gameCliOutput.js";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { z } from "zod";
+import { commands, groups } from "./gameCommands.js";
+import { GameOperations } from "./gameApi.js";
+import { registerGameOperations } from "./mcp/server.js";
+import { diagnoseConfig } from "./config.js";
+import { planSummary, schemaView, toolError } from "./gameCliOutput.js";
 
-function argumentsFrom(source: string | undefined): Record<string, unknown> {
-  if (!source && process.stdin.isTTY) return {};
-  const raw = readFileSync(!source || source === "-" ? 0 : source, "utf8");
-  const parsed: unknown = !source && !raw.trim() ? {} : JSON.parse(raw);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Expected a JSON object with tool arguments");
-  }
-  return parsed as Record<string, unknown>;
+type Data = Record<string, unknown>;
+type Field = {type?: string; enum?: string[]; default?: unknown; items?: Field; anyOf?: Field[]; oneOf?: Field[]};
+const configDir = join(homedir(), ".config", "factorio-cli");
+export const gameHelp = "Game commands: " + groups.join(", ") + "\nRun factorio-codex <group> --help or <group> <command> --help.";
+const positionals: Record<string, string> = {"plan wait":"plan_id", "plan status":"plan_id", "plan cancel":"plan_id",
+  "belt result":"measurement_id", "research start":"technology"};
+
+async function post(path: string, args: Data): Promise<{ok:boolean; data:Data}> {
+  const file = join(configDir, "url");
+  const base = process.env.FACTORIO_API_URL ?? (existsSync(file) ? readFileSync(file, "utf8").trim() : "http://127.0.0.1:8081/api/v1");
+  const url = new URL(base.replace(/\/$/, "") + "/" + path.replace(" ", "/"));
+  const token = readFileSync(process.env.FACTORIO_API_TOKEN_FILE ?? join(configDir, "token"), "utf8").trim();
+  if (!token) throw new Error("Empty game API token");
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Expected an HTTP game API URL");
+  return new Promise((resolve, reject) => {
+    const req = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {method:"POST",
+      headers:{authorization:"Bearer " + token, "content-type":"application/json"}}, res => {
+      const chunks: Buffer[] = [];
+      res.on("data", chunk => chunks.push(chunk));
+      res.on("error", reject);
+      res.on("end", () => {
+        try {
+          const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          resolve({ok:res.statusCode === 200, data});
+        } catch { reject(new Error("Invalid game API response (HTTP " + res.statusCode + ")")); }
+      });
+    });
+    req.on("error", reject);
+    req.end(JSON.stringify(args));
+  });
 }
 
-export async function gameClient(args: string[], full = false) {
-  const [command, action, input] = args;
-  const wait = command === "plan" && action === "wait";
-  if (!action || args.length > 3 || (command === "plan" && !wait && action !== "submit")) {
-    throw new Error("Usage: schema <tool> [action] or call <tool> [file|-] or plan submit [file|-] or plan wait <id>");
+function parseValue(value: string, spec: Field): unknown {
+  if (spec.type === "string") return value;
+  if (spec.type === "array" && spec.items?.type === "string" && !value.startsWith("[")) return value.split(",");
+  try { return JSON.parse(value); } catch {
+    if ((spec.anyOf ?? spec.oneOf)?.some(choice => choice.type === "string")) return value;
+    throw new Error("Expected " + (spec.type ?? "JSON") + " value");
   }
-  const id = Number(input);
-  if (wait && (!Number.isSafeInteger(id) || id < 1)) throw new Error("Expected positive plan ID");
-  const params = wait || command === "schema" ? {} : argumentsFrom(input);
-  const config = join(homedir(), ".config", "factorio-mcp");
-  const urlFile = join(config, "url");
-  const url = new URL(process.env.FACTORIO_MCP_URL ?? (existsSync(urlFile)
-    ? readFileSync(urlFile, "utf8").trim() : "http://127.0.0.1:8081/mcp"));
-  const tokenPath = process.env.FACTORIO_MCP_TOKEN_FILE ?? join(config, "token");
-  const token = readFileSync(tokenPath, "utf8").trim();
-  if (!token) throw new Error("Empty bearer token file");
-  const client = new Client({ name: "factorio-codex-cli", version: "1" });
-  try {
-    await client.connect(new StreamableHTTPClientTransport(url, {
-      requestInit: { headers: { authorization: "Bearer " + token }, redirect: "error" },
-    }));
-    if (command === "schema") {
-      let cursor: string | undefined;
-      do {
-        const page = await client.listTools({ cursor });
-        const tool = page.tools.find(tool => tool.name === action);
-        if (tool) {
-          console.log(JSON.stringify(schemaView(tool.inputSchema, input, full)));
-          return;
-        }
-        cursor = page.nextCursor;
-      } while (cursor);
-      throw new Error("Unknown MCP tool: " + action);
+}
+
+export async function gameClient(argv: string[]) {
+  const [group, verb, ...raw] = argv;
+  const flags = raw.flatMap(arg => {
+    const equals = arg.startsWith("--") ? arg.indexOf("=") : -1;
+    return equals < 0 ? [arg] : [arg.slice(0, equals), arg.slice(equals + 1)];
+  });
+  const ops = new GameOperations();
+  registerGameOperations(ops, async () => { throw new Error("Offline command catalog"); }, diagnoseConfig, "full", undefined, "pilot");
+  const members = Object.keys(commands).filter(key => key.startsWith(group + " "));
+  if (group === "plan") members.push("plan wait");
+  const describe = (key: string) => key === "plan wait" ? "Wait for a submitted plan and summarize its outcome."
+    : (ops.entries.get(commands[key]!)!.description.split(/\.\s|\n/)[0] ?? "").slice(0, 170);
+  if (!verb || verb === "--help" || verb === "-h") {
+    console.log(members.map(key => key + "  " + describe(key)).join("\n"));
+    return;
+  }
+  const key = group + " " + verb;
+  const wait = key === "plan wait";
+  const path = wait ? "plan status" : key;
+  const op = ops.entries.get(commands[path]!);
+  if (!op) throw new Error("Unknown command " + key + ". See " + group + " --help");
+  const schema = z.toJSONSchema(op.inputSchema, {io:"input", unrepresentable:"any"});
+  const props = schema.properties as Record<string, Field>;
+  const positional = positionals[key];
+  const filePlan = key === "plan submit" || key === "plan run";
+  if (flags.includes("--help") || flags.includes("-h")) {
+    console.log("Usage: factorio-codex " + key + (positional ? " [" + positional + "]" : filePlan ? " [FILE|-]" : "") + " [options]\n" + (flags.includes("--full") && !wait ? op.description : describe(key)));
+    for (const [name, field] of Object.entries(props)) {
+      if (wait && name !== "plan_id") continue;
+      const hint = field.enum?.join("|") ?? (field.type === "array" ? (field.items?.type ?? "JSON") + "[]" : field.type ?? field.anyOf?.map(choice => choice.type).join("|") ?? "JSON");
+      console.log("  --" + name.replaceAll("_","-") + " <" + hint + ">" + (schema.required?.includes(name) ? " (required)" : ""));
     }
-    async function call(name: string, parameters: Record<string, unknown>) {
-      const result = await client.callTool({ name, arguments: parameters });
-      const structured = result.structuredContent;
-      const data: Record<string, unknown> = structured && typeof structured === "object" && !Array.isArray(structured)
-        ? structured as Record<string, unknown> : { content: result.content };
-      // The pilot flags failed and cancelled plans as MCP errors but still
-      // returns a valid terminal plan record with per-step outcomes.
-      if (result.isError && !(wait && data.plan_id === id && data.terminal === true)) {
-        console.error(JSON.stringify(full ? data : toolError(data)));
-        process.exitCode = 1;
-        return undefined;
-      }
-      return data;
+    console.log("  --input FILE|-  Read a JSON argument object\n  --schema        Print input schema" +
+      (props.steps ? " (use --step ACTION for one step)" : "") + "\n  --full          Show complete schema or error details");
+    return;
+  }
+  const full = flags.includes("--full");
+  if (flags.includes("--schema")) {
+    const i = flags.indexOf("--step");
+    if (i >= 0 && !flags[i+1]) throw new Error("--step needs an action");
+    console.log(JSON.stringify(schemaView(schema, i >= 0 ? flags[i+1] : undefined, full)));
+    return;
+  }
+  const args: Data = Object.create(null);
+  function put(name: string, value: unknown) {
+    if (!Object.hasOwn(props, name) || (wait && name !== "plan_id")) throw new Error("Unknown argument: " + name);
+    if (Object.hasOwn(args, name)) throw new Error("Duplicate argument: " + name);
+    args[name] = value;
+  }
+  function load(file: string) {
+    const obj: unknown = JSON.parse(readFileSync(file === "-" ? 0 : file, "utf8"));
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("Expected an argument object");
+    for (const [k,v] of Object.entries(obj)) put(k,v);
+  }
+  for (let i=0; i<flags.length; i++) {
+    const flag = flags[i]!;
+    if (flag === "--full") continue;
+    if (flag === "--input" || (filePlan && !flag.startsWith("--"))) {
+      const file = flag === "--input" ? flags[++i] : flag;
+      if (!file) throw new Error("--input needs FILE or -");
+      load(file);
+      continue;
     }
-    if (!wait) {
-      const data = await call(command === "plan" ? "queue_plan" : action, params);
-      if (data) console.log(JSON.stringify(data));
+    if (!flag.startsWith("--") && positional) { put(positional, parseValue(flag, props[positional]!)); continue; }
+    const name = flag.slice(2).replaceAll("-", "_");
+    if (!flag.startsWith("--") || !Object.hasOwn(props, name)) throw new Error("Unknown option " + flag + ". See " + key + " --help");
+    let value = flags[i+1];
+    if (props[name]?.type === "boolean" && (value === undefined || value.startsWith("--"))) value = "true";
+    else { i++; if (value === undefined || value.startsWith("--")) throw new Error(flag + " needs a value"); }
+    put(name, parseValue(value, props[name]!));
+  }
+  if (wait) Object.assign(args, {wait_until:"terminal",timeout_seconds:25});
+  const valid = op.inputSchema.safeParse(args);
+  if (!valid.success) throw new Error(valid.error.issues.slice(0,3).map(i => i.path.join(".") + " " + i.message).join(", "));
+  for (;;) {
+    const {ok, data} = await post(path, args);
+    if (wait && data.plan_id === args.plan_id && data.terminal === true) {
+      console.log(JSON.stringify(planSummary(data, full)));
+      if (data.status !== "completed") process.exitCode = 2;
       return;
     }
-    for (;;) {
-      const p = await call("plan_status", { plan_id: id, wait_until: "terminal", timeout_seconds: 25 });
-      if (!p) return;
-      if (p.plan_id !== id) throw new Error("Unexpected plan_status response for plan " + id);
-      if (["queued", "running", "waiting"].includes(String(p.status))) continue;
-      if (!["completed", "partial", "failed", "cancelled"].includes(String(p.status))) {
-        throw new Error("Unknown plan status: " + shortText(p.status));
-      }
-      console.log(JSON.stringify(planSummary(p, full)));
-      if (p.status !== "completed") process.exitCode = 2;
-      return;
-    }
-  } finally {
-    await client.close();
+    if (!ok) { console.error(JSON.stringify(full ? data : toolError(data))); process.exitCode = 1; return; }
+    if (!wait) { console.log(JSON.stringify(data)); return; }
+    if (data.plan_id !== args.plan_id || !["queued","running","waiting"].includes(String(data.status))) throw new Error("Unexpected plan response");
   }
 }

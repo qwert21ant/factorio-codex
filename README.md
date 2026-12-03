@@ -34,41 +34,41 @@ cutoff. The normal two-brain setup remains the default.
 
 ## Panel integration
 
-Run `serve-http --role pilot` with `FACTORIO_MCP_TOKEN_FILE` set. The authenticated Streamable HTTP endpoint is `/mcp`, bound to loopback by default. Set `FACTORIO_MCP_HOST` and `FACTORIO_MCP_PORT` for a container. Requests share a single RCON bridge and pilot writer generation. For unattended surface play the panel opts into a persistent server-owned character through the admin-only `agentic.enable_server_body` remote interface. Native-client play remains available in separate saves. Planet-to-planet travel requiring a LuaPlayer is not supported with the standalone character.
+The panel starts `factorio-codex serve-api` with `FACTORIO_API_TOKEN_FILE`.
+It serves authenticated JSON over HTTP on loopback by default. Set
+`FACTORIO_API_HOST` and `FACTORIO_API_PORT` when running in a container.
+Each command sends one POST to `/api/v1/<group>/<command>` with a JSON
+argument object. All requests share one game character, RCON bridge and queue.
+The standalone character supports unattended ground play. Planet travel
+requiring a LuaPlayer still requires a native client.
 
-### Game CLI over HTTP
+### Game CLI
 
-After building the companion, use its `factorio-codex` executable (or
-`node companion/dist/cli.js`). Set `FACTORIO_MCP_URL` or put the endpoint
-in `~/.config/factorio-mcp/url`. The default is `http://127.0.0.1:8081/mcp`.
-The client reads the bearer token from `FACTORIO_MCP_TOKEN_FILE` or
-`~/.config/factorio-mcp/token`.
+Use Node 22 and build with `npm ci && npm run build`. The entry point is
+`companion/dist/cli.js`. Put the base URL in `~/.config/factorio-cli/url`
+(default `http://127.0.0.1:8081/api/v1`) and bearer token in
+`~/.config/factorio-cli/token`. Environment overrides are `FACTORIO_API_URL`
+and `FACTORIO_API_TOKEN_FILE`.
 
 ```sh
-factorio-codex schema inspect_entity
-factorio-codex schema queue_plan build_layout
-factorio-codex call connect_status
-echo '{"sections":["power"]}' | factorio-codex call factory_status -
+factorio-codex --help
+factorio-codex research --help
+factorio-codex game status
+factorio-codex factory status --sections power,research --surface nauvis
+factorio-codex belt measure --x -29.5 --y -107.5 --duration-ticks 3600
+factorio-codex belt result 1
+factorio-codex plan submit --schema --step build_layout
 factorio-codex plan submit plan.json
 factorio-codex plan wait 42
 ```
 
-`schema <tool>` reads the input contract from the running panel. For tools with
-a plan-step union it prints the top-level fields, constraints and available
-action names. Add an action name for its exact step schema, or use `--full`
-for the complete input JSON Schema. Tool errors normally include a short
-reason and, where available, the plan ID, step, action and error code.
-Use `call ... --full` for the original error payload, or `plan wait ... --full`
-for full details of the first unsuccessful step.
-
-`call` and `plan submit` accept a tool argument object as a JSON file or via
-stdin. Supply the same object used by `queue_plan` (including its `steps`)
-to submit a plan once. Each command prints one JSON result on stdout.
-Keep the returned plan ID to resume waiting after a disconnect. A completed
-plan exits with 0. A partial, failed or cancelled plan prints its status and
-first unsuccessful step and exits with 2. Client and tool errors go to stderr
-and exit with 1.
-
+Group and command help, including argument schemas, works offline. Scalar
+options use kebab-case. String lists accept comma-separated values, and
+nested input accepts JSON. Any command accepts `--input FILE` or
+`--input -` (stdin). Successful calls print JSON on stdout. Errors are
+compact by default; `--full` includes the server's diagnostic. Waiting on
+a plan from a fresh process uses the same ID. A failed, partial or cancelled
+plan exits with 2 from `plan wait`; request and argument errors exit with 1.
 
 ## Quickstart
 

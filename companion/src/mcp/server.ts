@@ -1,7 +1,5 @@
-import { serveHttp } from "./http.js";
+import { GameOperations, serveGame } from "../gameApi.js";
 import { randomUUID } from "node:crypto";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { Bridge, DEFAULT_TASK_TIMEOUT_MS, ModError, OutcomeUnknownError, WriterRetiredError } from "../bridge.js";
 import { RconClient } from "../rcon.js";
@@ -212,7 +210,7 @@ function platformStatusSummary(value: any): string {
  *  Tests use the same handlers with a fake Bridge to prove the exact Lua DTOs.
  *  runDir names the current run, whose ledger supplies the attached orders;
  *  each call's outcome goes to that run's tool_outcomes.jsonl under runsRoot. */
-export function registerMcpTools(
+export function registerGameOperations(
   server: ToolRegistrar,
   bridge: () => Promise<Bridge>,
   configDiagnostic: () => ConfigDiagnostic,
@@ -890,11 +888,6 @@ export async function runMcpServer(
   const pilot = surface === "full" && role === "pilot";
   const writer = surface === "full" && (role === "pilot" || role === "supervisor") ? role : undefined;
   const bridge = createBridgeProvider(configDiagnostic, undefined, writer);
-  const makeServer = () => {
-    const server = new McpServer({ name: "factorio-codex", version: MCP_SERVER_VERSION }, { instructions });
-    registerMcpTools(server as unknown as ToolRegistrar, bridge, configDiagnostic, surface, currentRunDir, role);
-    return server;
-  };
   if (pilot) {
     // The pilot claims its writer generation as it starts (or at its first
     // connection, when the game is not up yet).
@@ -904,6 +897,17 @@ export async function runMcpServer(
     const packages = createPackageQueue(currentRunDir, bridge);
     setInterval(() => { void packages.tick(); }, 1_000).unref();
   }
-  if (http) return serveHttp(makeServer);
-  await makeServer().connect(new StdioServerTransport());
+  if (http) {
+    const ops = new GameOperations();
+    registerGameOperations(ops, bridge, configDiagnostic, surface, currentRunDir, role);
+    return serveGame(ops);
+  }
+  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
+  const server = new McpServer({ name: "factorio-codex", version: MCP_SERVER_VERSION }, { instructions });
+  registerGameOperations(server as unknown as ToolRegistrar, bridge, configDiagnostic, surface, currentRunDir, role);
+  await server.connect(new StdioServerTransport());
 }
+
+// The upstream stdio adapter and its contract tests use this name.
+export { registerGameOperations as registerMcpTools };
