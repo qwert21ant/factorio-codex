@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { z } from "zod";
-import { commands, groups } from "./gameCommands.js";
+import { commands, definitions, groups } from "./gameCommands.js";
 import { GameOperations } from "./gameApi.js";
 import { registerGameOperations } from "./mcp/server.js";
 import { diagnoseConfig } from "./config.js";
@@ -62,7 +62,7 @@ export async function gameClient(argv: string[]) {
   const members = Object.keys(commands).filter(key => key.startsWith(group + " "));
   if (group === "plan") members.push("plan wait");
   const describe = (key: string) => key === "plan wait" ? "Wait for a submitted plan and summarize its outcome."
-    : (ops.entries.get(commands[key]!)!.description.split(/\.\s|\n/)[0] ?? "").slice(0, 170);
+    : definitions[key]![1];
   if (!verb || verb === "--help" || verb === "-h") {
     console.log(members.map(key => key + "  " + describe(key)).join("\n"));
     return;
