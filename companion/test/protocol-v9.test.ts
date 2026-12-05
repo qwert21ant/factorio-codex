@@ -10,7 +10,7 @@ const validConfig = () => ({ ok: true, config: { factorioUserDir: "/factorio", r
 describe("protocol v29 DTO and tool registry", () => {
   it("declares v29 and the exact accepted RPC surface", () => {
     expect(PROTOCOL_VERSION).toBe(29);
-    expect(MCP_SERVER_VERSION).toBe("0.39.0");
+    expect(MCP_SERVER_VERSION).toBe("0.40.0");
     expect(RPC_METHODS).toHaveLength(52);
     expect(RPC_METHODS).not.toContain("build_block");
     expect(RPC_METHODS).toEqual(expect.arrayContaining(["find_placement", "map_summary", "production_requirements", "run_snapshot", "connect_entities",
@@ -615,7 +615,7 @@ describe("protocol v29 DTO and tool registry", () => {
     const aboard = { state: "aboard_platform", surface_ref: "platform:3", platform_name: "Orbit" };
     const handlers: Record<string, (args: any) => Promise<any>> = {};
     const call = vi.fn(async (method: string) => method === "ping"
-      ? { protocol_version: 29, mod_version: "0.39.0", factorio_version: "2.0.77", tick: 5, companion_exists: true,
+      ? { protocol_version: 29, mod_version: "0.40.0", factorio_version: "2.0.77", tick: 5, companion_exists: true,
         companion_ever_created: true, companion_dead: false, body: aboard }
       : { tick: 5, lines: [], fifo: { active_plan_id: 12, queue_depth: 1, idle_seconds: 0, body: aboard } });
     registerMcpTools({ registerTool(name: string, _config: any, handler: (args: any) => Promise<any>) { handlers[name] = handler; } },
@@ -629,7 +629,7 @@ describe("protocol v29 DTO and tool registry", () => {
     // Riding up, the pod is still over the planet it left; the trip's destination is bound_for.
     const riding = { state: "in_transit", surface_ref: "nauvis", bound_for: "platform:3" };
     call.mockImplementation(async (method: string) => method === "ping"
-      ? { protocol_version: 29, mod_version: "0.39.0", factorio_version: "2.0.77", tick: 6, companion_exists: true,
+      ? { protocol_version: 29, mod_version: "0.40.0", factorio_version: "2.0.77", tick: 6, companion_exists: true,
         companion_ever_created: true, companion_dead: false, body: riding } : {});
     expect((await handlers.connect_status({})).content[0].text)
       .toBe("Connected; the body is in a cargo pod (now over nauvis), bound for platform:3");
