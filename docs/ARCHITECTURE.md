@@ -35,8 +35,11 @@ registered in `scripts/rpc.lua`. The mod owns everything deterministic:
   in `line_counts` and `by_state`; an `output_full` line's cause may be
   `drop_blocked` with `drop_into`. `inspect_entity` reads exact positions, or
   lists own entities in one charted area of at most 64 x 64 tiles as compact
-  rows (`scripts/inspect.lua`). Heavy reads run as jobs spread over ticks
-  (`scripts/jobs.lua`).
+  rows (`scripts/inspect.lua`). `belt_graph` folds a belt system into a
+  graph (`scripts/belt_trace.lua`), `power_graph` and `power_removal` read
+  poles, copper wires and a dry pole removal (`scripts/power_graph.lua`),
+  and `map_render` draws an area as text (`scripts/map_render.lua`). Heavy
+  reads run as jobs spread over ticks (`scripts/jobs.lua`).
 - **Line tracking** (`scripts/autonomy.lua`), auto-supply, the power model,
   charting and blueprints, as listed in the README's "What the mod does by
   itself".

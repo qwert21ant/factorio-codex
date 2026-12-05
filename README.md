@@ -57,6 +57,10 @@ factorio-codex game status
 factorio-codex factory status --sections power,research --surface nauvis
 factorio-codex belt measure --x -29.5 --y -107.5 --duration-ticks 3600
 factorio-codex belt result 1
+factorio-codex belt graph --position '{"x":-29.5,"y":-107.5}' --direction both
+factorio-codex power graph --area '{"left_top":{"x":-40,"y":-120},"right_bottom":{"x":0,"y":-90}}'
+factorio-codex power removal --positions '[{"x":-20.5,"y":-100.5},{"x":-14.5,"y":-100.5}]'
+factorio-codex map render --area '{"left_top":{"x":-40,"y":-120},"right_bottom":{"x":0,"y":-90}}' --text
 factorio-codex plan submit --schema --step build_layout
 factorio-codex plan submit plan.json
 factorio-codex plan wait 42
@@ -69,6 +73,30 @@ nested input accepts JSON. Any command accepts `--input FILE` or
 compact by default; `--full` includes the server's diagnostic. Waiting on
 a plan from a fresh process uses the same ID. A failed, partial or cancelled
 plan exits with 2 from `plan wait`; request and argument errors exit with 1.
+
+Three reads answer layout questions in one call, from charted own entities
+only, and change nothing:
+
+- `belt graph` folds the belts around a position into a graph: straight
+  segments (from, to, length), turns, underground pairs, splitters with their
+  priorities and filter, and loaders, each with its lane contents. Edges carry
+  the lane mapping (straight, or a side-load onto one lane) and the splitter
+  side. `--direction up|down|both`: `both` walks every belt joined to the
+  start, so two feeds merging in a splitter or branches leaving it show.
+  Sources (inserters, drills, output loaders), consumers (inserters taking
+  from the belt, input loaders), dead ends, unwalked neighbours, chart exits
+  and `truncated` (`--max-belts`, default 400, up to 1000) come with it.
+- `power graph` lists the poles in an area or at positions with their copper
+  wire neighbours, the poles wired to poles outside, and one row per network
+  (generators, accumulators and consumers from the mod's registry); with an
+  area, also the consumers on no network. `power removal` is a dry run of
+  removing poles (positions, or an area with `--name`): which pieces of the
+  grid keep a generator, which poles are cut off, and which consumers lose
+  power (`uncovered`: only removed poles covered them; `isolated`: only
+  cut-off poles do).
+- `map render` draws an area of at most 64 x 64 tiles as text, two
+  characters a tile, with labelled axes, a legend of the glyphs used and the
+  machines by number. `--text` prints the grid and legend instead of JSON.
 
 ## Quickstart
 
@@ -501,7 +529,7 @@ replacement.
 
 ## MCP tools
 
-The full surface has 56 tools; the read-only surface used by the strategist has 25.
+The full surface has 60 tools; the read-only surface used by the strategist has 29.
 Every read-only result carries `fifo` (`active_plan_id`, `queue_depth`,
 `idle_seconds`, `human_control`). Heavy reads (`map_summary`, a full
 `observe_local`, route and site searches, dry runs, blueprint capture and
@@ -522,7 +550,10 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | `set_watch`, `clear_watch` | both | up to 16 watches per role on a force production rate, consumption above production, or a line's rate; one fires once as `watch_fired` in `next_event` when crossed and re-arms after 60 s at least 10% clear |
 | `platform_status` | both | space platforms: state, location, trip, speed, schedule, hub slots and requests; `detail: full` for one platform adds foundation, hub contents, entities, thrusters and turrets by name (with ammo), damage, losses since the last departure and `ghosts.missing` |
 | `map_summary` | both | full flow graph of the charted factory on one surface (`surface`; `"all"` sums flows); `include` adds `stockpiles`, `sites`, `patches`, `power`, `problems`, `flows_all` |
-| `observe_local`, `inspect_entity` | both | nearby entities and exact entity state with settings, temperature and `frozen`, up to 64 positions (own entities anywhere charted; `surface` on `inspect_entity`), or an `area` of at most 64 x 64 charted tiles listing own entities as compact rows; belts give `lanes` and `lane_mix`, inserters `holding`, and `trace: up\|down` walks belt lanes to their sources over own belts in charted chunks |
+| `observe_local`, `inspect_entity` | both | nearby entities and exact entity state with settings, temperature and `frozen`, up to 64 positions (own entities anywhere charted; `surface` on `inspect_entity`), or an `area` of at most 64 x 64 charted tiles listing own entities as compact rows (an underground belt with `belt_to_ground_type`); belts give `lanes` and `lane_mix`, inserters `holding`, and `trace: up\|down` walks belt lanes to their sources over own belts in charted chunks |
+| `belt_graph` | both | the belt system around a belt as a graph: segments, turns, underground pairs, splitters (priorities, filter), loaders with lane contents; edges with lane mapping and splitter sides; sources, consumers, ends, unwalked neighbours, chart exits; `direction: up\|down\|both`, up to 1,000 belts |
+| `power_graph`, `power_removal` | both | poles in an area or at positions with copper wire neighbours, poles wired outside, networks (generators, accumulators, consumers); `power_removal` is a dry run listing cut-off poles and consumers that would lose power |
+| `map_render` | both | a text map of an area of at most 64 x 64 tiles, two characters a tile, with axes, legend and numbered machines |
 | `can_place`, `find_placement` | both | placement checks anywhere charted, on any surface (`surface`), with surface conditions; `find_placement` lists candidates nearest first (a drill's with its `resource_coverage`), and its `fluid` picks the liquid an offshore pump pumps |
 | `production_requirements`, `progression_status`, `describe_prototype` | both | recipe arithmetic with each raw material's `roots` (planet and how it is gathered), `unobtainable` and, with `planet`, `surface_limited` recipes; research; prototypes |
 | `plan_status` | both | one exact plan, optionally waiting up to 25 s |
