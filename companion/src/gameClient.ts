@@ -51,6 +51,17 @@ function parseValue(value: string, spec: Field): unknown {
   }
 }
 
+/** A map_render result as text: its lines, then one legend row per glyph. */
+export function mapText(data: Data): string {
+  const lines = Array.isArray(data.lines) ? data.lines.map(String) : [];
+  const legend = data.legend && typeof data.legend === "object" ? Object.entries(data.legend as Data) : [];
+  legend.sort(([a], [b]) => a.localeCompare(b));
+  const rows = legend.map(([glyph, meaning]) => `  ${glyph.padEnd(4)} ${String(meaning)}`);
+  const extra = [data.omitted_machines ? `(${data.omitted_machines} more machines not listed)` : "",
+    data.hidden ? `(${data.hidden} entities reaching in from uncharted chunks not drawn)` : ""].filter(Boolean);
+  return [...lines, "", "Legend:", ...rows, ...extra].join("\n");
+}
+
 export async function gameClient(argv: string[]) {
   const [group, verb, ...raw] = argv;
   const flags = raw.flatMap(arg => {
@@ -76,6 +87,8 @@ export async function gameClient(argv: string[]) {
   const props = schema.properties as Record<string, Field>;
   const positional = positionals[key];
   const filePlan = key === "plan submit" || key === "plan run";
+  // map render --text prints the grid and its legend as plain text.
+  const textMap = key === "map render";
   if (flags.includes("--help") || flags.includes("-h")) {
     console.log("Usage: factorio-codex " + key + (positional ? " [" + positional + "]" : filePlan ? " [FILE|-]" : "") + " [options]\n" + (flags.includes("--full") && !wait ? op.description : describe(key)));
     for (const [name, field] of Object.entries(props)) {
@@ -83,6 +96,7 @@ export async function gameClient(argv: string[]) {
       const hint = field.enum?.join("|") ?? (field.type === "array" ? (field.items?.type ?? "JSON") + "[]" : field.type ?? field.anyOf?.map(choice => choice.type).join("|") ?? "JSON");
       console.log("  --" + name.replaceAll("_","-") + " <" + hint + ">" + (schema.required?.includes(name) ? " (required)" : ""));
     }
+    if (textMap) console.log("  --text          Print the map and its legend as plain text");
     console.log("  --input FILE|-  Read a JSON argument object\n  --schema        Print input schema" +
       (props.steps ? " (use --step ACTION for one step)" : "") + "\n  --full          Show complete schema or error details");
     return;
@@ -105,9 +119,10 @@ export async function gameClient(argv: string[]) {
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("Expected an argument object");
     for (const [k,v] of Object.entries(obj)) put(k,v);
   }
+  const text = textMap && flags.includes("--text");
   for (let i=0; i<flags.length; i++) {
     const flag = flags[i]!;
-    if (flag === "--full") continue;
+    if (flag === "--full" || (text && flag === "--text")) continue;
     if (flag === "--input" || (filePlan && !flag.startsWith("--"))) {
       const file = flag === "--input" ? flags[++i] : flag;
       if (!file) throw new Error("--input needs FILE or -");
@@ -133,7 +148,7 @@ export async function gameClient(argv: string[]) {
       return;
     }
     if (!ok) { console.error(JSON.stringify(full ? data : toolError(data))); process.exitCode = 1; return; }
-    if (!wait) { console.log(JSON.stringify(data)); return; }
+    if (!wait) { console.log(text ? mapText(data) : JSON.stringify(data)); return; }
     if (data.plan_id !== args.plan_id || !["queued","running","waiting"].includes(String(data.status))) throw new Error("Unexpected plan response");
   }
 }

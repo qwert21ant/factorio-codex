@@ -545,3 +545,48 @@ export function planStatusSummary(value: { status: string; fifo_empty?: boolean;
     ? `${value.status}; the FIFO is empty and the body is idle${held}`
     : `${value.status}${held}`;
 }
+
+// Lua writes an empty table as {} or []: lists become arrays, maps objects.
+function luaObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+function lanes(value: any) {
+  return value && typeof value === "object" ? { left: luaObject(value.left), right: luaObject(value.right) } : value;
+}
+
+/** belt_graph: nodes, edges and the rows around them as arrays; lane maps as objects. */
+export function normalizeBeltGraph(value: any): any {
+  if (!value || typeof value !== "object") return value;
+  return { ...value,
+    nodes: luaArray(value.nodes ?? []).map((node: any) => node?.lanes ? { ...node, lanes: lanes(node.lanes) } : node),
+    edges: luaArray(value.edges ?? []), sources: luaArray(value.sources ?? []), consumers: luaArray(value.consumers ?? []),
+    ends: luaArray(value.ends ?? []), heads: luaArray(value.heads ?? []),
+    ...(value.exits === undefined ? {} : { exits: luaArray(value.exits) }) };
+}
+
+/** power_graph: poles with their wire lists, networks and unpowered consumers as arrays. */
+export function normalizePowerGraph(value: any): any {
+  if (!value || typeof value !== "object") return value;
+  return { ...value,
+    poles: luaArray(value.poles ?? []).map((pole: any) => ({ ...pole, wires: luaArray(pole?.wires ?? []),
+      ...(pole?.outside === undefined ? {} : { outside: luaArray(pole.outside) }) })),
+    networks: luaArray(value.networks ?? []).map((net: any) => net?.generators === undefined ? net : { ...net, generators: luaObject(net.generators) }),
+    ...(value.unpowered === undefined ? {} : { unpowered: luaArray(value.unpowered) }),
+    ...(value.not_found === undefined ? {} : { not_found: luaArray(value.not_found) }) };
+}
+
+/** power_removal: every list as an array, losing_by_name as an object. */
+export function normalizePowerRemoval(value: any): any {
+  if (!value || typeof value !== "object") return value;
+  const list = (key: string) => value[key] === undefined ? {} : { [key]: luaArray(value[key]) };
+  return { ...value, ...list("removed"), ...list("not_found"), ...list("pieces"), ...list("cut_off_poles"),
+    ...list("consumers_losing_power"), ...list("consumers_maybe_losing_power"),
+    networks_before: luaArray(value.networks_before ?? []).map((net: any) => net?.generators === undefined ? net : { ...net, generators: luaObject(net.generators) }),
+    losing_by_name: luaObject(value.losing_by_name) };
+}
+
+/** map_render: lines and machines as arrays, the legend as an object. */
+export function normalizeMapRender(value: any): any {
+  if (!value || typeof value !== "object") return value;
+  return { ...value, lines: luaArray(value.lines ?? []), machines: luaArray(value.machines ?? []), legend: luaObject(value.legend) };
+}
