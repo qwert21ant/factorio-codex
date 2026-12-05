@@ -431,5 +431,145 @@ check(shared.entities[1].trace.belts == 4 and shared.entities[1].trace.truncated
   "one call's traces share the belt cap")
 belt_trace.MAX_BELTS = saved
 
+
+-- ------------------------------------------------------------ the graph
+
+local graph_definition = {
+  start = function(p) return belt_trace.graph_start(p.entity, p.direction, c, p.cap) end,
+  step = function(state, budget) return belt_trace.graph_step(state, budget, c) end,
+}
+local function by_kind(graph, kind)
+  local list = {}
+  for _, node in ipairs(graph.nodes) do if node.kind == kind then list[#list + 1] = node end end
+  return list
+end
+local function node_at(graph, x, y)
+  for _, node in ipairs(graph.nodes) do
+    local p = node.from or node.at
+    if p and p.x == x and p.y == y then return node end
+  end
+end
+local function edge_of(graph, from, to)
+  for _, row in ipairs(graph.edges) do if row.from == from.id and row.to == to.id then return row end end
+end
+
+-- Two feeds east along y = 200 and y = 201, x = 0..3, meet in a splitter at
+-- x = 4 (tiles y = 200..201) whose outputs run on along both rows, x = 5..7.
+local feed_a, feed_b = run(0, 3, 200), run(0, 3, 201)
+local merge = belt(4, 200, 4, "splitter", 8)
+merge.position = { x = 4.5, y = 201 }
+merge.bounding_box = { left_top = { x = 4.1, y = 200.1 }, right_bottom = { x = 4.9, y = 201.9 } }
+merge.splitter_input_priority, merge.splitter_output_priority = "left", "none"
+local out_a, out_b = run(5, 7, 200), run(5, 7, 201)
+link(feed_a[4].e, merge); link(feed_b[4].e, merge); link(merge, out_a[1].e); link(merge, out_b[1].e)
+contents[feed_a[2].lines[1]] = { { name = "iron-ore", count = 3, quality = "normal" } }
+contents[feed_b[3].lines[2]] = { { name = "copper-ore", count = 2, quality = "normal" } }
+
+local merged = jobs.run_now(graph_definition, { entity = out_a[3].e, direction = "up" })
+local start_node, splitter_node = merged.nodes[merged.start_node], by_kind(merged, "splitter")[1]
+local seg_a, seg_b = node_at(merged, 0.5, 200.5), node_at(merged, 0.5, 201.5)
+check(start_node.kind == "segment" and start_node.from.x == 5.5 and start_node.to.x == 7.5 and start_node.length == 3,
+  "a straight run folds into one segment node with its ends and length")
+check(seg_a and seg_a.length == 4 and seg_b and seg_b.length == 4 and seg_a.lanes.left["iron-ore"] == 3
+  and seg_b.lanes.right["copper-ore"] == 2 and seg_a.mix == "pure" and start_node.mix == "empty",
+  "each node carries the items on its lanes, summed over its belts")
+local in_a, in_b = edge_of(merged, seg_a, splitter_node), edge_of(merged, seg_b, splitter_node)
+check(in_a and in_a.splitter_input == "left" and in_b and in_b.splitter_input == "right"
+  and splitter_node.input_priority == "left" and splitter_node.output_priority == "none",
+  "up through a splitter both feeds are walked: two edges converge on it, with its sides and priorities")
+local unwalked = by_kind(merged, "unwalked")
+local out_edge = edge_of(merged, splitter_node, start_node)
+check(#unwalked == 1 and unwalked[1].at.y == 201.5 and unwalked[1].reason == "direction"
+  and out_edge and out_edge.splitter_output == "left" and edge_of(merged, splitter_node, unwalked[1]).splitter_output == "right",
+  "the splitter's other output is an unwalked node: the walk up leaves it, but it shows")
+local heads = {}
+for _, n in ipairs(merged.heads) do heads[n] = true end
+check(heads[seg_a.id] and heads[seg_b.id] and #merged.heads == 2 and merged.truncated == false and merged.belts == 12,
+  "heads are the nodes nothing enters")
+
+local everything = jobs.run_now(graph_definition, { entity = feed_a[1].e, direction = "both" })
+check(#everything.nodes == 5 and #by_kind(everything, "unwalked") == 0 and #everything.ends == 2 and everything.belts == 15,
+  "both walks every belt joined to the start: two feeds in, two branches out")
+local diverged = jobs.run_now(graph_definition, { entity = feed_a[1].e, direction = "down" })
+check(#by_kind(diverged, "segment") == 3 and #by_kind(diverged, "unwalked") == 1 and #diverged.ends == 2,
+  "down from one feed: both branches out of the splitter, the other feed unwalked")
+
+-- East along y = 210: belts x = 0..2, an underground 3 -> 6, belts 7..9; a
+-- belt from the north side-loads x = 8; an inserter drops onto x = 1, another
+-- takes from x = 9.
+local row210 = run(0, 2, 210)
+local g_in = belt(3, 210, 4, "underground-belt", 4)
+local g_out = belt(6, 210, 4, "underground-belt", 4)
+g_in.belt_to_ground_type, g_out.belt_to_ground_type = "input", "output"
+g_in.neighbours, g_out.neighbours = g_out, g_in
+local tail210 = run(7, 9, 210)
+link(row210[3].e, g_in); link(g_out, tail210[1].e)
+local side_feed = belt(8, 209, 8)
+link(side_feed, tail210[2].e)
+local box = mock.entity({ valid = true, name = "iron-chest", position = { x = 9.5, y = 212.5 } })
+local put_in = mock.entity({ valid = true, name = "inserter", type = "inserter", unit_number = 9101,
+  position = { x = 1.5, y = 211.5 }, drop_position = { x = 1.5, y = 210.7 }, pickup_position = { x = 1.5, y = 212.5 },
+  held_stack = mock.item_stack({ valid_for_read = false }) })
+local take_out = mock.entity({ valid = true, name = "fast-inserter", type = "inserter", unit_number = 9102,
+  position = { x = 9.5, y = 211.5 }, drop_position = { x = 9.5, y = 212.7 }, pickup_position = { x = 9.5, y = 210.5 },
+  drop_target = box, held_stack = mock.item_stack({ valid_for_read = false }) })
+droppers = { put_in, take_out }
+local lined = jobs.run_now(graph_definition, { entity = row210[1].e, direction = "down" })
+local under_node = by_kind(lined, "underground")[1]
+local after_under, side_target = node_at(lined, 7.5, 210.5), node_at(lined, 8.5, 210.5)
+check(under_node and under_node.from.x == 3.5 and under_node.to.x == 6.5 and under_node.span == 3,
+  "an underground pair is one node with its entrance, exit and span")
+check(after_under.length == 1 and side_target.length == 2,
+  "a side-load starts a new segment where it lands")
+local side_stub = by_kind(lined, "unwalked")[1]
+local side_edge = side_stub and edge_of(lined, side_stub, side_target)
+check(side_edge and side_edge.side_load == "left" and side_stub.at.y == 209.5,
+  "down, a belt side-loading the line is an unwalked node with a side_load edge onto its lane")
+check(lined.sources[1] and lined.sources[1].kind == "inserter" and lined.sources[1].node == lined.start_node
+  and lined.sources[1].lane == "left" and #lined.sources == 1,
+  "an inserter dropping onto a node is a source with the lane it drops on")
+check(lined.consumers[1] and lined.consumers[1].name == "fast-inserter" and lined.consumers[1].node == side_target.id
+  and lined.consumers[1].drop_target.name == "iron-chest",
+  "an inserter taking from a node is a consumer with its drop target")
+check(#lined.ends == 1 and lined.ends[1] == side_target.id, "the last node is an end")
+droppers = {}
+
+-- The cap and the chart edge.
+local capped_graph = jobs.run_now(graph_definition, { entity = long[1].e, direction = "down", cap = 10 })
+local limit_stub = by_kind(capped_graph, "unwalked")[1]
+check(capped_graph.truncated and capped_graph.belts == 10 and capped_graph.max_belts == 10
+  and limit_stub and limit_stub.reason == "limit" and #capped_graph.nodes == 2,
+  "the cap ends the walk: truncated, and the next belt is an unwalked node (limit)")
+uncharted["1,0"] = true
+local edge_graph = jobs.run_now(graph_definition, { entity = edge[1].e, direction = "down" })
+check(edge_graph.exits and edge_graph.exits[1].reason == "uncharted" and edge_graph.exits[1].node == 1
+  and #by_kind(edge_graph, "unwalked") == 0 and edge_graph.stopped.uncharted == 1,
+  "a walk into uncharted land names the node and the reason, never what lies there")
+uncharted["1,0"] = nil
+local bad_direction = pcall(belt_trace.graph_start, long[1].e, "sideways", c)
+check(not bad_direction, "the graph takes up, down or both")
+
+
+-- belt_graph as the RPC runs it: the belt at a position, on the body's
+-- surface (or a refusal that names no hidden belt).
+body = mock.entity({ valid = true, position = { x = 0, y = 200 }, surface = surface, force = force })
+local graph_positions = { ["7.5,200.5"] = out_a[3].e }
+surface.find_entities_filtered = function(filter)
+  if filter.position then
+    local e = graph_positions[filter.position.x .. "," .. filter.position.y]
+    return e and { e } or {}
+  end
+  return {}
+end
+local rpc_graph = jobs.run_now(belt_trace.graph_job, { position = { x = 7.5, y = 200.5 }, direction = "up", max_belts = 50 })
+check(rpc_graph.start.name == "transport-belt" and rpc_graph.start.position.x == 7.5 and rpc_graph.max_belts == 50
+  and rpc_graph.surface == "nauvis" and rpc_graph.scope == "own_force_charted_at_source_tick" and #rpc_graph.nodes == 5,
+  "belt_graph finds the belt at the position and returns its graph")
+if os.getenv("SHOW_GRAPH") then print(dofile(here .. "/table_to_json.lua")(rpc_graph)) end
+local no_belt, why = pcall(jobs.run_now, belt_trace.graph_job, { position = { x = 50.5, y = 200.5 } })
+check(not no_belt and tostring(why):find("BELT_NOT_FOUND", 1, true), "no own belt at the position: BELT_NOT_FOUND")
+local too_many = pcall(jobs.run_now, belt_trace.graph_job, { position = { x = 7.5, y = 200.5 }, max_belts = 5000 })
+check(not too_many, "max_belts is at most GRAPH_MAX_BELTS")
+
 mock.assert_clean()
 os.exit(failures == 0 and 0 or 1)

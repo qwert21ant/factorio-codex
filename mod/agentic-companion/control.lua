@@ -35,6 +35,9 @@ local errors = require("scripts.errors")
 local belt_meter = require("scripts.belt_meter")
 local watches = require("scripts.watches")
 local journal = require("scripts.journal")
+local belt_trace = require("scripts.belt_trace")
+local power_graph = require("scripts.power_graph")
+local map_render = require("scripts.map_render")
 benchmark.on_freeze = thoughts.refresh
 
 -- Where the body is ({state, surface_ref, platform_name?, rebind_refused?},
@@ -153,12 +156,19 @@ jobs.register("run_snapshot", run_snapshot.job)
 -- production_requirements reads the force's recipes over ticks, then
 -- expands with them.
 jobs.register("production_requirements", production_requirements.job)
+-- Read-only graphs and maps of one place: a belt system (belt_trace.lua),
+-- poles and their wires, a dry pole removal (power_graph.lua), a text map
+-- of an area (map_render.lua).
+jobs.register("belt_graph", belt_trace.graph_job)
+jobs.register("power_graph", power_graph.graph_job)
+jobs.register("power_removal", power_graph.removal_job)
+jobs.register("map_render", map_render.job)
 rpc.register("run_snapshot", jobs.rpc("run_snapshot"))
 rpc.register("benchmark_control", benchmark.control)
 rpc.register("timelapse", timelapse.rpc)
 for _, kind in ipairs({ "observe_local", "inspect", "map_summary", "connect_entities", "build_layout",
   "blueprint_capture", "blueprint_describe", "blueprint_place", "place_tiles", "platform_status",
-  "production_requirements" }) do
+  "production_requirements", "belt_graph", "power_graph", "power_removal", "map_render" }) do
   rpc.register(kind, read(jobs.rpc(kind)))
 end
 rpc.register("blueprint_create", blueprints.create)

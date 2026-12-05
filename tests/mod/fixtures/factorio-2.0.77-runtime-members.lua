@@ -22,6 +22,8 @@
 -- LuaSurfacePropertyPrototype, LuaAsteroidChunkPrototype (with
 -- LuaPrototypeBase) and LuaLogisticPoint list their documented 2.0.77
 -- members the same way, until the stage C native probe reads them.
+-- LuaWireConnector lists its documented 2.0.77 members of the JSON above
+-- (the copper wires power_graph reads); no native probe read them one by one.
 -- LuaFluidBox's and LuaInventory's numeric [] and length operators are
 -- implemented by the mock.
 return {
@@ -1972,5 +1974,24 @@ return {
     ["targeted_items_pickup"] = true,
     ["trash_not_requested"] = true,
     ["valid"] = true,
+  },
+  LuaWireConnector = {
+    ["can_wire_reach"] = true,
+    ["connect_to"] = true,
+    ["connection_count"] = true,
+    ["connections"] = true,
+    ["disconnect_all"] = true,
+    ["disconnect_from"] = true,
+    ["have_common_neighbour"] = true,
+    ["is_connected_to"] = true,
+    ["is_ghost"] = true,
+    ["network_id"] = true,
+    ["object_name"] = true,
+    ["owner"] = true,
+    ["real_connection_count"] = true,
+    ["real_connections"] = true,
+    ["valid"] = true,
+    ["wire_connector_id"] = true,
+    ["wire_type"] = true,
   },
 }

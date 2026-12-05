@@ -97,6 +97,8 @@ function M.recipe_prototype(values) return wrap("LuaRecipePrototype", values) en
 function M.surface_property_prototype(values) return wrap("LuaSurfacePropertyPrototype", values) end
 function M.asteroid_chunk_prototype(values) return wrap("LuaAsteroidChunkPrototype", values) end
 function M.logistic_point(values) return wrap("LuaLogisticPoint", values) end
+-- Documented 2.0.77 members (not probed natively).
+function M.wire_connector(values) return wrap("LuaWireConnector", values) end
 function M.state(object)
   assert(objects[object], "simulation state requires a strict mock")
   return objects[object].simulation

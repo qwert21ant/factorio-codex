@@ -426,9 +426,9 @@ end
 
 -- inspect {area}: the own entities (never a character) in one area of at
 -- most blueprints.MAX_SIDE a side, every chunk under it charted, as compact
--- rows: name, position, direction, and a ghost's entity, a crafter's recipe
--- or a pipe's or tank's fluid. At most AREA_ROWS rows; omitted counts the
--- rest. Three bounded engine reads of the area (no wider search), then about
+-- rows: name, position, direction, and a ghost's entity, a crafter's recipe,
+-- a pipe's or tank's fluid or an underground belt's belt_to_ground_type. At
+-- most AREA_ROWS rows; omitted counts the rest. Three bounded engine reads of the area (no wider search), then about
 -- AREA_PER_ROW work items a row, spread over ticks. An exact position read
 -- gives the full detail.
 M.AREA_ROWS = 200
@@ -448,6 +448,9 @@ local function area_row(e)
   elseif FLUID_TYPES[e.type] then
     local ok, fluid = pcall(function() return e.fluidbox[1] end)
     if ok and fluid then row.fluid = fluid.name end
+  elseif e.type == "underground-belt" then
+    local ok, end_type = pcall(function() return e.belt_to_ground_type end)
+    if ok then row.belt_to_ground_type = end_type end
   end
   return row
 end

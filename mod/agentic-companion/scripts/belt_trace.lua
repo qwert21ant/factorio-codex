@@ -231,6 +231,19 @@ local function droppers(state, c, belt)
   local rows = {}
   for _, e in ipairs(found) do
     local drop = e.valid and read(function() return e.drop_position end)
+    -- A graph also notes the inserters taking from the belt (pickers).
+    local pickup = state.pickers and e.type == "inserter" and e.valid and read(function() return e.pickup_position end)
+    if pickup and chunk_visible(state, c, e.position) then
+      local x, y = math.floor(pickup.x), math.floor(pickup.y)
+      if x >= t[1] and x <= t[3] and y >= t[2] and y <= t[4] then
+        local list = state.pickers[belt.unit_number] or {}
+        state.pickers[belt.unit_number] = list
+        local target = read(function() return e.drop_target end)
+        list[#list + 1] = { id = e.unit_number, row = { kind = "inserter", name = e.name, position = at(e.position),
+          drop_target = target and target.valid and chunk_visible(state, c, target.position)
+            and { name = target.name, position = at(target.position) } or nil } }
+      end
+    end
     if drop and chunk_visible(state, c, e.position) then
       local x, y = math.floor(drop.x), math.floor(drop.y)
       if x >= t[1] and x <= t[3] and y >= t[2] and y <= t[4] then
@@ -290,7 +303,7 @@ local function visible(state, c, e)
   if state.stopped[id] then return false end
   local why = e.force ~= c.force and "other_force" or not chunk_visible(state, c, e.position) and "uncharted"
   if not why then return true end
-  state.stopped[id] = true
+  state.stopped[id] = why
   state.stops[why] = state.stops[why] + 1
   return false
 end
@@ -459,5 +472,361 @@ function M.step(state, budget, c)
     lanes = lanes,
   }
 end
+
+-- ------------------------------------------------------------ the graph
+--
+-- graph_start(entity, direction, c, cap) and graph_step(state, budget, c)
+-- read the belt system around a belt as a graph instead of lanes: it walks
+-- belts (not lanes) through the same joins, upstream ("up"), downstream
+-- ("down") or every way ("both": all belts joined to the start, so two
+-- feeds meeting in a splitter and the branches leaving it both show), at
+-- most `cap` belts (GRAPH_MAX_BELTS), own belts in charted chunks only, at
+-- the trace's cost per belt. Then, in Lua alone, it folds the belts into
+-- nodes:
+--   segment      straight belts of one direction in a row, each the only
+--                feed of the next (from, to, length)
+--   turn         one curved belt
+--   underground  an entrance with its exit (from, to, span), or one end
+--                alone (unpaired)
+--   splitter     with input_priority, output_priority and filter
+--   loader, belt (a linked belt)
+-- each with the items on its left and right lane (summed over its belts)
+-- and their mix. Edges run with the flow between nodes: straight (lanes keep
+-- their side), or side_load onto the receiver's lane (onto an underground
+-- only feeder_lane passes the hood); an edge into or out of a splitter says
+-- which of its sides (splitter_input, splitter_output: left or right along
+-- its direction). A belt next to the walked ones that the direction (or the
+-- cap) left out is an "unwalked" node with its name and position; where a
+-- walk would enter another force's belt or uncharted land, exits names the
+-- node and the reason, never what lies there. sources are inserters and
+-- drills dropping onto a node (lane, hand, pickup target, a drill's ore) and
+-- output loaders; consumers are inserters taking from it (drop target) and
+-- input loaders; ends are nodes nothing leaves, heads nodes nothing enters.
+-- truncated: the cap ended the walk. A reading, never a judgement.
+M.GRAPH_MAX_BELTS = 1000
+M.MAX_GRAPH_ROWS = 48 -- source and consumer rows each; the rest are counted
+
+local function kind_of(e)
+  if SPLITTERS[e.type] then return "splitter" end
+  if LOADERS[e.type] then return "loader" end
+  if e.type == "underground-belt" then return "underground" end
+  if e.type == "transport-belt" then return curved(e) and "turn" or "segment" end
+  return "belt"
+end
+
+-- Whether a belt may be named without walking it: own force, charted.
+local function readable(state, c, e)
+  return e.valid and e.force == c.force and chunk_visible(state, c, e.position)
+end
+
+local function graph_enqueue(state, e)
+  local id = e.unit_number
+  if state.seen[id] then return end
+  state.seen[id] = true
+  state.order[#state.order + 1] = id
+  state.tail = state.tail + 1
+  state.queue[state.tail] = e
+end
+
+-- One join between two belts, as found from either end: recorded once.
+local function graph_link(state, from, to, onto, only)
+  local key = from.unit_number .. ">" .. to.unit_number
+  if state.links[key] then return end
+  local row = { from = from.unit_number, to = to.unit_number, onto = onto, only = only }
+  state.links[key] = row
+  state.link_order[#state.link_order + 1] = row
+end
+
+local function graph_go(state, c, from, other, walk, budget)
+  local id = other.unit_number
+  if state.belts[id] then return end
+  if walk and admit(state, c, other, budget) then graph_enqueue(state, other); return end
+  local why = state.stopped[id]
+  if why then
+    local key = from.unit_number .. ":" .. why
+    if not state.exit_seen[key] then
+      state.exit_seen[key] = true
+      state.exits[#state.exits + 1] = { from = from.unit_number, reason = why }
+    end
+  elseif not state.stubs[id] and readable(state, c, other) then
+    state.stubs[id] = { name = other.name, position = at(other.position), reason = walk and "limit" or "direction" }
+  end
+end
+
+local function graph_visit(state, c, e, budget)
+  if not e.valid then return end
+  budget.left = budget.left - 2 * M.PER_LANE
+  local id = e.unit_number
+  local lanes = M.lanes(e) or { left = {}, right = {} }
+  local info = { kind = kind_of(e), name = e.name, position = at(e.position), direction = e.direction,
+    lanes = lanes, ins = 0, outs = 0 }
+  if e.type == "underground-belt" then
+    info.end_type = read(function() return e.belt_to_ground_type end)
+    local pair = read(function() return e.neighbours end)
+    info.pair = pair and pair.valid and pair.unit_number or nil
+  elseif info.kind == "splitter" then
+    local settings = read(function() return entity_settings.read(e) end)
+    local s = settings and settings.splitter or {}
+    info.input_priority, info.output_priority = s.input_priority or "none", s.output_priority or "none"
+    if s.filter then info.filter = s.filter end
+  elseif info.kind == "loader" then
+    info.loader_type = read(function() return e.loader_type end)
+  end
+  state.info[id] = info
+  local up, down = state.direction ~= "down", state.direction ~= "up"
+  for _, feeder in ipairs(feeders(e)) do
+    info.ins = info.ins + 1
+    graph_link(state, feeder, e, join(feeder, e))
+    graph_go(state, c, e, feeder, up, budget)
+  end
+  for _, receiver in ipairs(receivers(e)) do
+    info.outs = info.outs + 1
+    graph_link(state, e, receiver, join(e, receiver))
+    graph_go(state, c, e, receiver, down, budget)
+  end
+end
+
+function M.graph_start(entity, direction, c, cap)
+  if direction ~= "up" and direction ~= "down" and direction ~= "both" then
+    error("direction must be \"up\", \"down\" or \"both\"", 0)
+  end
+  local state = {
+    graph = true, direction = direction, cap = math.max(1, math.min(cap or M.MAX_BELTS, M.GRAPH_MAX_BELTS)),
+    platform = surfaces.is_platform(c.surface), chunks = {},
+    queue = {}, head = 1, tail = 0, seen = {}, belts = {}, belt_count = 0, droppers = {}, pickers = {},
+    stops = { uncharted = 0, other_force = 0 }, stopped = {}, truncated = false,
+    start_id = entity.unit_number, order = {}, info = {}, links = {}, link_order = {},
+    stubs = {}, exits = {}, exit_seen = {},
+  }
+  state.belts[entity.unit_number], state.belt_count = true, 1
+  state.droppers[entity.unit_number] = droppers(state, c, entity)
+  graph_enqueue(state, entity)
+  return state
+end
+
+local function add_items(into, from)
+  for k, count in pairs(from) do into[k] = (into[k] or 0) + count end
+end
+
+local function mix_of(lanes)
+  local kinds, mixed = {}, false
+  for _, lane in pairs(lanes) do
+    local n = 0
+    for key in pairs(lane) do kinds[key] = true; n = n + 1 end
+    if n > 1 then mixed = true end
+  end
+  local total = count_keys(kinds)
+  return total == 0 and "empty" or mixed and "mixed" or total == 1 and "pure" or "separated"
+end
+
+-- Folds the walked belts into nodes (in walk order, so the start's node is
+-- 1) and the joins into edges between them.
+local function graph_finish(state)
+  local info, node_of, members = state.info, {}, {}
+  local next_of, prev_of = {}, {}
+  for _, l in ipairs(state.link_order) do
+    local a, b = info[l.from], info[l.to]
+    if a and b and a.kind == "segment" and b.kind == "segment" and l.onto == "straight"
+      and a.direction == b.direction and a.outs == 1 and b.ins == 1 then
+      next_of[l.from], prev_of[l.to] = l.to, l.from
+    end
+  end
+  local function add_node(list)
+    members[#members + 1] = list
+    for _, id in ipairs(list) do node_of[id] = #members end
+  end
+  for _, id in ipairs(state.order) do
+    local i = info[id]
+    if i and not node_of[id] then
+      if i.kind == "segment" then
+        local head, guard = id, 0
+        while prev_of[head] and not node_of[prev_of[head]] and prev_of[head] ~= id and guard < state.belt_count do
+          head, guard = prev_of[head], guard + 1
+        end
+        local list, cur = {}, head
+        while cur and not node_of[cur] and info[cur] do
+          list[#list + 1] = cur
+          node_of[cur] = -1
+          cur = next_of[cur]
+        end
+        add_node(list)
+      elseif i.kind == "underground" and i.pair and info[i.pair] and not node_of[i.pair] then
+        local entrance = i.end_type == "input" and id or i.pair
+        add_node({ entrance, entrance == id and i.pair or id })
+      else
+        add_node({ id })
+      end
+    end
+  end
+  local nodes = {}
+  for n, list in ipairs(members) do
+    local first, last = info[list[1]], info[list[#list]]
+    local lanes = { left = {}, right = {} }
+    for _, id in ipairs(list) do
+      add_items(lanes.left, info[id].lanes.left)
+      add_items(lanes.right, info[id].lanes.right)
+    end
+    local node = { id = n, kind = first.kind, name = first.name, direction = first.direction, mix = mix_of(lanes) }
+    if node.mix ~= "empty" then node.lanes = lanes end
+    if first.kind == "segment" then
+      node.from, node.to, node.length = first.position, last.position, #list
+    elseif first.kind == "underground" then
+      if #list == 2 then
+        node.from, node.to = first.position, last.position
+        node.span = math.abs(last.position.x - first.position.x) + math.abs(last.position.y - first.position.y)
+      else
+        node.at, node.unpaired, node.end_type = first.position, true, first.end_type
+      end
+    else
+      node.at = first.position
+      if first.kind == "splitter" then
+        node.input_priority, node.output_priority, node.filter = first.input_priority, first.output_priority, first.filter
+      elseif first.kind == "loader" then
+        node.loader_type = first.loader_type
+      end
+    end
+    nodes[n] = node
+  end
+  -- Unwalked neighbours become nodes after the walked ones.
+  local stub_node = {}
+  local function stub(id)
+    if stub_node[id] then return stub_node[id] end
+    local row = state.stubs[id]
+    if not row then return nil end
+    nodes[#nodes + 1] = { id = #nodes + 1, kind = "unwalked", name = row.name, at = row.position, reason = row.reason }
+    stub_node[id] = #nodes
+    return #nodes
+  end
+  local edges, edge_seen, leaves, enters = {}, {}, {}, {}
+  for _, l in ipairs(state.link_order) do
+    local a = node_of[l.from] or stub(l.from)
+    local b = node_of[l.to] or stub(l.to)
+    if node_of[l.from] and not (node_of[l.to] and node_of[l.to] == node_of[l.from]) then leaves[node_of[l.from]] = true end
+    if node_of[l.to] and not (node_of[l.from] and node_of[l.from] == node_of[l.to]) then enters[node_of[l.to]] = true end
+    if a and b and a ~= b then
+      local row = { from = a, to = b }
+      if l.onto ~= "straight" then row.side_load, row.feeder_lane = l.onto, l.only end
+      local fi, ti = info[l.from] or state.stubs[l.from], info[l.to] or state.stubs[l.to]
+      if info[l.to] and info[l.to].kind == "splitter" then
+        row.splitter_input = side(ti.direction, ti.position, fi.position)
+      end
+      if info[l.from] and info[l.from].kind == "splitter" then
+        row.splitter_output = side(fi.direction, fi.position, ti.position)
+      end
+      local key = table.concat({ a, b, row.side_load or "", row.feeder_lane or "", row.splitter_input or "",
+        row.splitter_output or "" }, ":")
+      if not edge_seen[key] then edge_seen[key] = true; edges[#edges + 1] = row end
+    end
+  end
+  local exits, exit_seen = {}, {}
+  for _, row in ipairs(state.exits) do
+    local n = node_of[row.from]
+    local key = tostring(n) .. ":" .. row.reason
+    if n and not exit_seen[key] then exit_seen[key] = true; exits[#exits + 1] = { node = n, reason = row.reason } end
+  end
+  local sources, consumers, omitted_sources, omitted_consumers, seen = {}, {}, 0, 0, {}
+  local function put(list, row, key)
+    if seen[key] then return 0 end
+    seen[key] = true
+    if #list >= M.MAX_GRAPH_ROWS then return 1 end
+    list[#list + 1] = row
+    return 0
+  end
+  for _, id in ipairs(state.order) do
+    local n = node_of[id]
+    if n then
+      for _, dropper in ipairs(state.droppers[id] or {}) do
+        local row = { node = n }
+        for k, v in pairs(dropper.row) do row[k] = v end
+        omitted_sources = omitted_sources + put(sources, row, "d" .. dropper.id)
+      end
+      for _, picker in ipairs(state.pickers[id] or {}) do
+        local row = { node = n }
+        for k, v in pairs(picker.row) do row[k] = v end
+        omitted_consumers = omitted_consumers + put(consumers, row, "p" .. picker.id)
+      end
+      local i = info[id]
+      if i.kind == "loader" then
+        local row = { node = n, kind = "loader", name = i.name, position = i.position }
+        if i.loader_type == "output" then omitted_sources = omitted_sources + put(sources, row, "l" .. id)
+        elseif i.loader_type == "input" then omitted_consumers = omitted_consumers + put(consumers, row, "l" .. id) end
+      end
+    end
+  end
+  local ends, heads = {}, {}
+  for n = 1, #members do
+    if not leaves[n] then ends[#ends + 1] = n end
+    if not enters[n] then heads[#heads + 1] = n end
+  end
+  local stops = {}
+  for kind, count in pairs(state.stops) do if count > 0 then stops[kind] = count end end
+  return {
+    direction = state.direction, belts = state.belt_count, max_belts = state.cap, truncated = state.truncated,
+    stopped = next(stops) and stops or nil, start_node = node_of[state.start_id],
+    nodes = nodes, edges = edges, exits = exits[1] and exits or nil,
+    sources = sources, consumers = consumers, ends = ends, heads = heads,
+    omitted_sources = omitted_sources > 0 and omitted_sources or nil,
+    omitted_consumers = omitted_consumers > 0 and omitted_consumers or nil,
+  }
+end
+
+function M.graph_step(state, budget, c)
+  while state.head <= state.tail do
+    if budget.left <= 0 then return nil end
+    local e = state.queue[state.head]
+    state.queue[state.head] = nil
+    state.head = state.head + 1
+    graph_visit(state, c, e, budget)
+  end
+  if budget.left <= 0 then return nil end
+  -- The fold is plain Lua over what the walk kept: about one work item for
+  -- every four belts.
+  budget.left = budget.left - math.ceil(state.belt_count / 4)
+  return graph_finish(state)
+end
+
+-- belt_graph {position, surface?, direction?, max_belts?}: the graph of the
+-- own belt at a position in a charted chunk (the nearest belt, underground
+-- belt, splitter or loader within 0.75 tiles).
+local BELT_TYPE_LIST = {}
+for kind in pairs(M.BELT_TYPES) do BELT_TYPE_LIST[#BELT_TYPE_LIST + 1] = kind end
+table.sort(BELT_TYPE_LIST)
+
+M.graph_job = {
+  start = function(params)
+    params = type(params) == "table" and params or {}
+    local target = surfaces.target(params.surface)
+    local p = params.position
+    if type(p) ~= "table" or type(p.x) ~= "number" or type(p.y) ~= "number" then
+      error("belt_graph needs position {x, y}", 0)
+    end
+    local max = params.max_belts
+    if max ~= nil and (type(max) ~= "number" or max % 1 ~= 0 or max < 1 or max > M.GRAPH_MAX_BELTS) then
+      error("max_belts must be an integer from 1 to " .. M.GRAPH_MAX_BELTS, 0)
+    end
+    local c = { surface = target.surface, force = target.force }
+    local refusal = string.format("BELT_NOT_FOUND: no own belt, underground belt, splitter or loader at (%.1f, %.1f) in a charted chunk", p.x, p.y)
+    if not surfaces.charted(c.force, c.surface, math.floor(p.x / 32), math.floor(p.y / 32)) then error(refusal, 0) end
+    local best, best_d
+    for _, e in ipairs(c.surface.find_entities_filtered({ position = { x = p.x, y = p.y }, radius = 0.75,
+      type = BELT_TYPE_LIST, force = c.force })) do
+      local d = (e.position.x - p.x) ^ 2 + (e.position.y - p.y) ^ 2
+      if e.valid and (not best_d or d < best_d) then best, best_d = e, d end
+    end
+    if not best then error(refusal, 0) end
+    return { surface_index = target.surface.index, surface = target.ref, first_tick = game.tick,
+      start = { name = best.name, position = at(best.position) },
+      walk = M.graph_start(best, params.direction or "down", c, max or M.MAX_BELTS) }
+  end,
+  step = function(state, budget)
+    local c = surfaces.job_context(state)
+    local graph = M.graph_step(state.walk, budget, c)
+    if not graph then return nil end
+    graph.tick, graph.surface, graph.start = game.tick, state.surface, state.start
+    graph.first_tick = state.first_tick ~= game.tick and state.first_tick or nil
+    graph.scope = "own_force_charted_at_source_tick"
+    return graph
+  end,
+}
 
 return M

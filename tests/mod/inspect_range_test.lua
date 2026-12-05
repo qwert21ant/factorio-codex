@@ -527,6 +527,8 @@ do
     mock.entity({ valid = true, name = "character", type = "character", direction = 0, position = { x = 11, y = 11 } }),
     mock.entity({ valid = true, name = "entity-ghost", type = "entity-ghost", direction = 8, position = { x = 14.5, y = 12.5 },
       ghost_name = "transport-belt" }),
+    mock.entity({ valid = true, name = "underground-belt", type = "underground-belt", direction = 4,
+      position = { x = 16.5, y = 12.5 }, belt_to_ground_type = "output" }),
     -- reaches in from a chunk that is not charted
     mock.entity({ valid = true, name = "storage-tank", type = "storage-tank", direction = 0, position = { x = -1.5, y = 10.5 } }),
   }
@@ -547,12 +549,12 @@ do
   local area = { left_top = { x = 0, y = 0 }, right_bottom = { x = 64, y = 64 } }
   local read = inspect.inspect({ area = area })
   local rows = read.entities
-  check(#rows == 3 and rows[1].name == "assembling-machine-1" and rows[1].recipe == "iron-gear-wheel"
+  check(#rows == 4 and rows[4].belt_to_ground_type == "output" and rows[1].name == "assembling-machine-1" and rows[1].recipe == "iron-gear-wheel"
     and rows[1].direction == 4 and rows[1].position.x == 10.5
     and rows[2].name == "pipe" and rows[2].fluid == "water" and rows[3].ghost_name == "transport-belt"
     and read.omitted == nil and read.area.right_bottom.x == 64
     and read.evidence_class == "fresh_exact_local_and_charted_remote",
-    "an area read lists own entities as compact rows, never a character or an entity whose chunk is uncharted")
+    "an area read lists own entities as compact rows (an underground belt with its end), never a character or an entity whose chunk is uncharted")
   local own_force = #queries == 3
   for _, filter in ipairs(queries) do
     own_force = own_force and filter.force == body.force and filter.area.left_top.x == 0 and filter.area.right_bottom.y == 64
@@ -563,7 +565,7 @@ do
   inspect.AREA_ROWS = 1
   local capped = inspect.inspect({ area = area })
   inspect.AREA_ROWS = cap
-  check(#capped.entities == 1 and capped.omitted == 3, "an area read past its row cap counts the rest as omitted")
+  check(#capped.entities == 1 and capped.omitted == 4, "an area read past its row cap counts the rest as omitted")
 
   queries = {}
   local function refused(params, pattern, label)

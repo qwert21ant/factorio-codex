@@ -84,6 +84,15 @@ function M.stored(index, body)
   return M.by_index(index)
 end
 
+-- What a job's reads stand on, from the surface index its start stored:
+-- {surface, force}. SURFACE_GONE once that surface is deleted.
+function M.job_context(state)
+  local body = companion.require_present()
+  local surface = M.stored(state.surface_index, body)
+  if not surface then error("SURFACE_GONE: surface " .. tostring(state.surface) .. " no longer exists", 0) end
+  return { surface = surface, force = body.force }
+end
+
 -- {surface, force, ref, here, body}: the surface a read describes. `here`
 -- says whether it is the body's anchor surface. Errors: BODY_UNAVAILABLE
 -- without a connected Codex player; SURFACE_UNKNOWN, SURFACE_NOT_CREATED,
