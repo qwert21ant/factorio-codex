@@ -47,6 +47,16 @@ registered in `scripts/rpc.lua`. The mod owns everything deterministic:
   entity can face come from its prototype (`scripts/directions.lua`), so
   `describe_prototype`, `can_place` and layout dry runs agree with what the
   game builds. Heavy reads run as jobs spread over ticks (`scripts/jobs.lua`).
+- **Rails and trains.** `scripts/rails.lua` holds the 2.0 rail grid as the
+  game was measured to build it: the item and count of each piece, the
+  centre parity it snaps to by direction, its two ends, and which piece
+  joins each end for straight, left and right; `rail_route` and layout
+  `rails` chain pieces from it, and placement checks snap to it.
+  `scripts/trains.lua` reads trains through the game's train manager (never
+  a surface scan), keeps a ring of the last 200 arrivals, departures and
+  stops from `on_train_changed_state` (plus a bounded fuel check every five
+  seconds), and runs the `train_schedule` and `couple_rolling_stock` plan
+  steps.
 - **Line tracking** (`scripts/autonomy.lua`), auto-supply, the power model,
   charting and blueprints, as listed in the README's "What the mod does by
   itself".

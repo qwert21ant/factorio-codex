@@ -68,6 +68,13 @@ factorio-codex power wire --from '{"x":-20.5,"y":-100.5}' --to '{"x":-11.5,"y":-
 factorio-codex plan submit --schema --step build_layout
 factorio-codex plan submit plan.json
 factorio-codex plan wait 42
+factorio-codex rail route --start '{"x":2,"y":-19}' --direction 4 --segments '[{"to":{"x":50,"y":-19}},{"turn":"right","degrees":90},{"straight":3}]'
+factorio-codex build check --placements '[{"name":"curved-rail-a","x":10,"y":-40,"direction":0},{"name":"locomotive","x":20,"y":-19,"direction":12}]'
+factorio-codex train list --full
+factorio-codex train history --station Load --limit 20
+factorio-codex train schedule --train 8 --records '[{"station":"Load","wait":[{"type":"full"},{"type":"inactivity","ticks":300,"compare_type":"or"}]},{"station":"Unload","wait":[{"type":"empty"}]}]' --mode automatic
+factorio-codex train couple --x 27 --y -19 --connect false
+factorio-codex entity configure --x 45 --y -17 --station '{"name":"Unload","trains_limit":1,"priority":60}'
 ```
 
 Group and command help, including argument schemas, works offline. Scalar
@@ -125,6 +132,73 @@ and change nothing:
 also on one network (`build connect --kind power` only routes new poles);
 `--remove true` takes it down. It is a one-step plan (also the plan step
 `wire_poles`): the body walks within reach of each pole; wires cost no item.
+
+Rails and trains (Factorio 2.0 rails; every rule below was measured in a
+native 2.0.77 game):
+
+- Every rail piece is placed by the item `rail`: `straight-rail` takes 1,
+  `half-diagonal-rail` 2, `curved-rail-a` and `curved-rail-b` 3 (elevated
+  pieces the same; `rail-ramp` and `rail-support` are their own items).
+  `build check`, `entity place`, `build batch` and `build layout` take a
+  piece by its entity name. Rails face 8 ways (0, 2, ..., 14); a straight or
+  half-diagonal piece reads `direction % 8` back. The game snaps a piece's
+  centre to a parity of the 2 x 2 rail grid that depends on the piece and its
+  direction (`catalog describe` lists it under `rail.centre`); a train stop
+  snaps to odd x and y. `build check` checks where the game will build it,
+  says when that moved it (`position_warning`), and gives the piece's
+  `rail_ends` (where each end is and the direction a train leaves through
+  it) and the `tiles` its track crosses.
+- `rail route` lays a route out without building: from `--start` heading
+  `--direction` (0 north, 4 east, 8 south, 12 west), `--segments` of
+  `{"straight": n}`, `{"to": {x, y}}` on the line ahead, or
+  `{"turn": "left"|"right", "degrees": 90}` (multiples of 22.5). It returns
+  each piece with its position, direction and rail count, the route's
+  `end` (to chain the next route from), the bill and the area. A 90-degree
+  turn is four curves (12 rails) and moves the track 13 tiles along and 13
+  across; 45 degrees is two curves (6 rails), 9 along and 4 across; a U-turn
+  puts the return track 26 tiles across. `build layout` takes the same
+  routes as `rails` (`start` is an offset from the anchor, up to 8 routes
+  and 400 pieces) and builds them with the layout's stops, signals and
+  other entities; stops, signals and rolling stock in a layout with rails
+  are placed after the rails and checked by the game then (`AFTER_RAILS`).
+- A locomotive or wagon needs a rail under it: `build check` says `NO_RAIL`
+  otherwise, and on a rail gives `on_rail`, `will_face` (the nearer of the
+  rail's two headings to `direction`, ties clockwise) and `couples_with`.
+  Cars placed 7 tiles apart on one track couple by themselves; `entity
+  place` returns the train and its cars in order with the way each faces.
+  Fuel goes in with `items insert` (the game routes it to the fuel slots).
+  `train couple --x --y [--connect false] [--side front|back|both]` joins or
+  splits a train at a car (the body walks there). `build remove` of a car
+  gives back the car with its cargo and fuel, or fails `INVENTORY_FULL`.
+- A stop serves trains moving the way it faces and stands on their right,
+  two tiles from the rail's centre line; the leading locomotive stops with
+  its centre 3 tiles short of the stop. A signal governs trains moving
+  opposite to the way it faces, on their right; a lone signal makes its
+  track one-way (no path the other way). `build check` gives a stop's
+  `serves` and a signal's `governs` with the `rail` beside it, and says where
+  the track must run when there is none. `entity configure --station`
+  sets a stop's `name`, `trains_limit` (null: none) and `priority` (0-255);
+  `entity inspect` shows them with the trains heading there, the stopped
+  train, a signal's state and a rail's block.
+- `train schedule` sets a train's records (station and wait conditions:
+  `full`, `empty`, `item_count`, `inactivity`, `time`, `fuel_item_count_any`,
+  ..., joined with `compare_type` `and`/`or`), interrupts (`name`,
+  `conditions`, `targets`), `group`, `--mode automatic|manual` and
+  `--go-to n`. It runs in the plan queue in its turn without walking (a
+  train's window opens from the map) and reads the schedule back
+  (`SCHEDULE_REJECTED` restores the old one).
+- `train list` gives each train's cars in order (cargo, fuel, `no_fuel`),
+  state (`on_the_path`, `no_path`, `wait_station`, `destination_full`, ...),
+  mode, speed, record and schedule, the station it stands at, its path
+  (destination stop and length) and the signal it waits at. `train
+  history` reads the mod's ring of the last 200 arrivals, departures and
+  stops (`no_path`, `destination_full`, `no_fuel`, `manual`) with cargo, and
+  per train and station the arrivals, average lap and average stay. A train
+  that stops for no path, a full destination or no fuel wakes `events next`
+  as `train_stopped`.
+- `blueprint capture` keeps station names and limits; `blueprint place` of
+  a blueprint with rails or stops rounds its position to even tiles so the
+  pieces stay on the rail grid. Rolling stock is not captured.
 
 `plan wait` and `plan status` give a plan's `queued_tick`, `started_tick`
 and `finished_tick`. The last 100 ended plans stay readable: once a plan's
@@ -562,7 +636,7 @@ replacement.
 
 ## MCP tools
 
-The full surface has 62 tools; the read-only surface used by the strategist has 30.
+The full surface has 67 tools; the read-only surface used by the strategist has 33.
 Every read-only result carries `fifo` (`active_plan_id`, `queue_depth`,
 `idle_seconds`, `human_control`). Heavy reads (`map_summary`, a full
 `observe_local`, route and site searches, dry runs, blueprint capture and
@@ -573,7 +647,7 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | --- | --- | --- |
 | `connect_status` | both | config, RCON, mod and protocol check; binds the `Codex` player |
 | `factory_status` | both | the single routine read: lines, problems, power by source with `add_to_cover` (steam and solar) and, short of power, `supply_states` (the generating lines on that network), stock, research, body (state, surface, health), patches with their `bbox` outline (mined ones with `minutes_left` and `remaining_fraction`, crude oil with `yield_percent`), one line per space platform, `elsewhere` (one line per other surface with buildings), `unlocked_locations`, `destroyed` problem rows for own buildings lost, the game's own `alerts` by type; `surface`, `since_tick`, `sections` (only the parts named; `logistics`, the robot networks, only when named) |
-| `next_event` | both | waits up to 25 s for `plan_ended` (with the plan's outcomes and inventory change; `repeat` on a code that keeps ending the same step, `recent_draws` on `SUPPLY_SHORTFALL`), `research_finished`, `queue_empty`, `new_problem`, `watch_fired`, `entities_lost`, `package_failed`, `orders_changed`, `human_hold_started`/`ended`, `rocket_ready`, `rocket_launch_ordered`, `rocket_launched`, `cargo_delivered`, `platform_state_changed`, `platform_arrived`, `travel_phase`, `body_surface_changed`, or `timeout` |
+| `next_event` | both | waits up to 25 s for `plan_ended` (with the plan's outcomes and inventory change; `repeat` on a code that keeps ending the same step, `recent_draws` on `SUPPLY_SHORTFALL`), `research_finished`, `queue_empty`, `new_problem`, `watch_fired`, `entities_lost`, `package_failed`, `orders_changed`, `human_hold_started`/`ended`, `rocket_ready`, `rocket_launch_ordered`, `rocket_launched`, `cargo_delivered`, `platform_state_changed`, `platform_arrived`, `travel_phase`, `body_surface_changed`, `train_stopped` (a train with no path, a full destination or no fuel), or `timeout` |
 | `activity_log` | both | recent plan outcomes with `source` (`pilot`, `upkeep`, `package:<id>`), cancels with their `origin`, blueprint changes, and package statuses (with `footprint_changed`); `changes` reads the change journal of who built, removed, rotated or changed what |
 | `build_layout` | both (read-only: dry run) | build a layout of offsets from an `anchor` or a found `site`, with recipes, starting items, settings and belt/pipe/power connections; `mode: ghosts` for robots; `platform` marks ghosts and foundation tiles on a space platform for its hub to build; a dry run also reports, as data, inserters, belt ends, unpowered machines, isolated poles, `on_ore` (non-drill buildings over ore), `mixed_ore` (drills whose area holds another resource), `open_fluid_ports` (fluid connections that meet nothing) and `port_fluids` (each fluid-recipe crafter port's recipe fluid and what its system carries) |
 | `connect_entities` | both (read-only: dry run) | belt, pipe or power route of up to 200 pieces between entities or free tiles, underground past obstacles |
@@ -586,6 +660,8 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | `observe_local`, `inspect_entity` | both | nearby entities and exact entity state with settings, temperature and `frozen`, up to 64 positions (own entities anywhere charted; `surface` on `inspect_entity`), or an `area` of at most 64 x 64 charted tiles listing own entities as compact rows (an underground belt with `belt_to_ground_type`); belts give `lanes` and `lane_mix`, inserters `holding`, and `trace: up\|down` walks belt lanes to their sources over own belts in charted chunks |
 | `belt_graph` | both | the belt system around a belt as a graph: segments, turns, underground pairs, splitters (priorities, filter), loaders with lane contents; edges with lane mapping and splitter sides; sources, consumers, ends, unwalked neighbours, chart exits; `direction: up\|down\|both`, up to 1,000 belts |
 | `power_graph`, `power_removal` | both | poles in an area or at positions with every copper wire (the far pole's name and position, inside or outside), boundary poles, networks (generators, accumulators, consumers); `power_removal` is a dry run listing cut-off poles and consumers that would lose power |
+| `rail_route` | both | the rail pieces a route takes from a start point and heading through straight runs, points ahead and 22.5-degree-multiple turns: positions on the rail grid, directions, rails per piece, the end to chain from, the bill; arithmetic only |
+| `train_status`, `train_history` | both | the force's trains: cars in order with cargo and fuel, state, mode, speed, schedule, station, path, signal, `no_fuel`; the last 200 arrivals, departures and stops with cargo, and per train and station arrivals, average lap and stay |
 | `power_history` | both | per network over the last minutes: satisfaction min, average and last, short samples, production and demand min, average and max, from the mod's own once-a-second samples |
 | `map_render` | both | a text map of an area of at most 64 x 64 tiles, two characters a tile, with axes, legend and numbered machines; `layers` adds terrain (liquid, cliffs, trees, rocks) and resources (amount levels, exact amounts in the JSON, also under buildings) |
 | `can_place`, `find_placement` | both | placement checks anywhere charted, on any surface (`surface`), with surface conditions; `find_placement` lists candidates nearest first (a drill's with its `resource_coverage`), and its `fluid` picks the liquid an offshore pump pumps |
@@ -596,7 +672,9 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | `walk_to`, `mine`, `pickup_items`, `place_entity`, `craft_items`, `insert_items`, `extract_items`, `set_recipe`, `rotate_entity`, `build_plan`, `start_research` | full | single physical actions |
 | `move_entity`, `explore`, `build_ghosts`, `deconstruct_area`, `upgrade_area`, `copy_settings` | full | one-step plans: move a building with its contents, scout and chart, build ghosts by hand, clear or upgrade an area, copy settings |
 | `wire_poles` | full | a copper wire strung between two standing poles, or taken down; the body walks to both |
-| `configure_entity` | full | inserter filters, mode and stack size, splitter priorities and filter, chest slot limit or storage filter, asteroid collector filters, silo `auto_requests`; walks there (with `platform`: at once, no body), changes only what is named, reads back |
+| `set_train_schedule` | full | a train's records, wait conditions, interrupts, group, automatic or manual mode and the record to head for; in the plan queue, without walking, read back |
+| `couple_rolling_stock` | full | couple a car to its neighbours or uncouple it; the body walks there |
+| `configure_entity` | full | inserter filters, mode and stack size, splitter priorities and filter, chest slot limit or storage filter, asteroid collector filters, silo `auto_requests`, a train stop's `station` name, trains limit and priority; walks there (with `platform`: at once, no body), changes only what is named, reads back |
 | `set_requests` | full | requests of a requester or buffer chest or a landing pad (`merge`, `set`, `remove`), or of a platform hub (`target: {platform}`, at once, with `import_from`), or the body's own personal requests and `trash` (`target: "character"`, at once, after logistic robotics); only robots and platforms deliver, `network: null` when no roboport covers a chest |
 | `create_platform` | full | register a space platform over the body's planet, at once; it waits for its starter pack |
 | `launch_rocket` | full | load a ready rocket with cargo (items, or `"requests"`: what the hub still lacks) and launch it to a platform; a waiting one needs its starter pack in cargo |
@@ -611,7 +689,8 @@ Plan steps are `walk_to`, `mine`, `pickup_items`, `place_entity`,
 `inspect_entities`, `wait_for_item`, `wait_for_research`, `get_items`,
 `build_layout`, `explore`, `move_entity`, `blueprint_place`,
 `build_ghosts`, `deconstruct_area`, `upgrade_area`, `copy_settings`,
-`configure_entity`, `place_tiles`, `set_requests`, `create_platform`,
+`configure_entity`, `wire_poles`, `train_schedule`, `couple_rolling_stock`,
+`place_tiles`, `set_requests`, `create_platform`,
 `launch_rocket`, `set_platform_route`, `travel`, `equip` and `flush_fluid`;
 `equip` (wear armor, fit or remove equipment from the inventory) and
 `flush_fluid` (empty a pipe, pump or tank system; the fluid is destroyed) are
