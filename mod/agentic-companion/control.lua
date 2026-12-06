@@ -38,6 +38,7 @@ local journal = require("scripts.journal")
 local belt_trace = require("scripts.belt_trace")
 local power_graph = require("scripts.power_graph")
 local map_render = require("scripts.map_render")
+local power_history = require("scripts.power_history")
 benchmark.on_freeze = thoughts.refresh
 
 -- Where the body is ({state, surface_ref, platform_name?, rebind_refused?},
@@ -215,6 +216,9 @@ rpc.register("event_state", factory_status.event_state)
 -- Watches are reads: any role sets its own (the strategist too), and like
 -- every read their results carry the fifo block.
 rpc.register("set_watch", read(watches.set))
+-- The power samples the mod keeps (power_history.lua): min and average
+-- satisfaction, production and demand over a window.
+rpc.register("power_history", read(power_history.read))
 rpc.register("clear_watch", read(watches.clear))
 thoughts.register_rpcs(rpc)
 -- get_chunk is registered inside rpc.lua itself.
@@ -307,6 +311,7 @@ local function tick(event)
   belt_meter.tick(event.tick)
   tasks.on_tick(event)
   registry.on_tick(event.tick)
+  power_history.on_tick(event.tick)
   -- Patch work starts the tick after the registry is ready, never on the
   -- tick that finishes the bootstrap and runs the first line refresh.
   if registry.ready() and (storage.registry.ready_tick or 0) < event.tick then

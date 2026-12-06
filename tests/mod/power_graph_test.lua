@@ -145,9 +145,15 @@ local g1, g2, g3 = by_position(graph.poles, 2.5, 0.5), by_position(graph.poles, 
 local g6 = by_position(graph.poles, 14.5, 8.5)
 check(#graph.poles == 4 and g1 and g2 and g3 and g6 and g1.network == 1 and g1.supply == 2.5,
   "the poles in the area, each with its network and supply distance")
-check(#g2.wires == 2 and #g3.wires == 2 and g3.outside and #g3.outside == 1 and g3.outside[1].position.x == 20.5
-  and g1.outside == nil and graph.boundary_poles == 1,
-  "wires name the neighbours read by index; outside the ones beyond the area: the boundary")
+local function outside_of(row)
+  local out = {}
+  for _, w in ipairs(row.wires) do if w.outside then out[#out + 1] = w end end
+  return out
+end
+check(#g2.wires == 2 and g2.wires[1].i and g2.wires[1].position.x == 2.5 and g2.wires[1].name == "small-electric-pole"
+  and #g3.wires == 3 and #outside_of(g3) == 1 and outside_of(g3)[1].position.x == 20.5 and outside_of(g3)[1].network == 1
+  and outside_of(g3)[1].i == nil and g3.boundary and #outside_of(g1) == 0 and not g1.boundary and graph.boundary_poles == 1,
+  "wires name every neighbour with its position, by index when read; outside the ones beyond the area: the boundary")
 local net = graph.networks[1]
 check(#graph.networks == 1 and net.id == 1 and net.has_generation and net.generators.steam == 1 and net.accumulators == 1
   and net.consumers == 4 and net.poles_listed == 4 and net.consumers_in_area == 1,
@@ -155,9 +161,16 @@ check(#graph.networks == 1 and net.id == 1 and net.has_generation and net.genera
 check(graph.unpowered and #graph.unpowered == 1 and graph.unpowered[1].position.y == 12.5,
   "an electric consumer in the area on no network is unpowered (a chest is no consumer)")
 local listed = jobs.run_now(power_graph.graph_job, { positions = { { x = 8.5, y = 0.5 }, { x = 14.5, y = 0.5 }, { x = 40, y = 40 } } })
-check(#listed.poles == 2 and #listed.poles[1].wires == 1 and #listed.poles[1].outside == 1 and #listed.poles[2].outside == 2
+local l1, l2 = listed.poles[1], listed.poles[2]
+check(#listed.poles == 2 and #l1.wires == 2 and l1.wires[1].i == 2 and l1.wires[1].position.x == 14.5
+  and l1.wires[2].outside and l1.wires[2].position.x == 2.5 and #l2.wires == 3 and #outside_of(l2) == 2
+  and l2.wires[1].i == 1 and listed.boundary_poles == 2
   and listed.not_found and listed.not_found[1].x == 40 and listed.unpowered == nil,
-  "positions read those poles: wires between them, the rest outside, and the positions with no pole")
+  "positions read those poles' wires: those between them by index, the rest outside, all with positions")
+local lone = jobs.run_now(power_graph.graph_job, { positions = { { x = 26.5, y = 0.5 } } })
+check(#lone.poles == 1 and #lone.poles[1].wires == 1 and lone.poles[1].wires[1].position.x == 20.5
+  and lone.poles[1].wires[1].outside and lone.poles[1].boundary,
+  "a single listed pole still gives its wires, with where they lead")
 local both = pcall(power_graph.graph_job.start, { area = { left_top = { x = 0, y = 0 }, right_bottom = { x = 4, y = 4 } },
   positions = { { x = 1, y = 1 } } })
 check(not both, "area or positions, not both")
@@ -229,7 +242,8 @@ local closed = jobs.run_now(power_graph.removal_job, { positions = { { x = 14.5,
 check(closed.pieces[1].state == "powered" and closed.cut_off_pole_count == 0,
   "a closed power switch passes power: the same piece keeps it")
 local switched = jobs.run_now(power_graph.graph_job, { positions = { { x = 6, y = 40 } } })
-check(switched.poles[1].switch_on == true and #switched.poles[1].outside == 2, "a power switch is read with switch_on")
+check(switched.poles[1].switch_on == true and #switched.poles[1].wires == 2 and switched.poles[1].wires[1].outside,
+  "a power switch is read with switch_on")
 
 -- The walk spreads over ticks within its budget.
 local saved = power_graph.MAX_WALK

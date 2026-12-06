@@ -347,13 +347,20 @@ do
   end
   prune_at(5)
   local ok_failed, kept = pcall(tasks.plan_status, { plan_id = failed_id })
-  local ok_completed, gone = pcall(tasks.plan_status, { plan_id = completed_id })
-  check(ok_failed and kept.status == "failed" and not ok_completed
-    and tostring(gone):find("unknown plan_id: " .. completed_id .. ": never queued, or it ended more than 5 minutes ago (30 if it failed", 1, true)
-    and tostring(gone):find("activity_log keeps the last 64 plan outcomes", 1, true),
-    "after 5 minutes a completed plan is pruned and says why; a failed one is still readable")
+  local ok_completed, summary = pcall(tasks.plan_status, { plan_id = completed_id })
+  check(ok_failed and kept.status == "failed" and kept.summary_only == nil and ok_completed
+    and summary.summary_only == true and summary.status == "completed" and summary.finished_tick ~= nil
+    and summary.queued_tick ~= nil and summary.started_tick ~= nil and next(summary.outcomes) == nil,
+    "after 5 minutes a completed plan's record is pruned to its summary row; a failed one is still read whole")
   prune_at(25)
-  check(not pcall(tasks.plan_status, { plan_id = failed_id }), "a failed plan's record is pruned after 30 minutes")
+  local ok_old, old = pcall(tasks.plan_status, { plan_id = failed_id })
+  check(ok_old and old.summary_only and old.status == "failed" and old.failure and old.failure.action == "insert_items",
+    "a failed plan's record is pruned after 30 minutes; its summary row names the failing step")
+  for _ = 1, tasks.PLAN_HISTORY do run({ { action = "craft_items", recipe = "gear", crafts = 1 } }) end
+  local ok_gone, gone = pcall(tasks.plan_status, { plan_id = failed_id })
+  check(not ok_gone and tostring(gone):find("unknown plan_id: " .. failed_id .. ": never queued, or it is older than the last 100", 1, true)
+    and tostring(gone):find("activity_log keeps the last 64 plan outcomes", 1, true),
+    "a plan older than the last 100 ended ones is unknown and says why")
 end
 
 -- move_entity's refusals lead with their own code (the real runner: no own

@@ -17,6 +17,7 @@ local explore = require("scripts.actions.explore")
 local move_entity = require("scripts.actions.move_entity")
 local area_ops = require("scripts.actions.area_ops")
 local configure = require("scripts.actions.configure")
+local wire = require("scripts.actions.wire")
 local tiles = require("scripts.actions.tiles")
 local equip = require("scripts.actions.equip")
 local requests = require("scripts.requests")
@@ -35,6 +36,9 @@ local M = {}
 -- Finished task and plan records are kept 5 minutes, a failed or partial
 -- one 30 (plan_status reads its outcomes).
 local RECORD_TTL_TICKS, PRUNE_INTERVAL_TICKS = 5 * 60 * 60, 3600
+-- The last PLAN_HISTORY ended plans keep a summary row past their record
+-- (plan_history): plan_status answers from it once the record is pruned.
+M.PLAN_HISTORY = 100
 local FAILED_RECORD_TTL_TICKS = 30 * 60 * 60
 -- A plan's active budget: 570 s, or 12 s per step for long build packages.
 local PLAN_BUDGET_TICKS, STEP_BUDGET_TICKS = 570 * 60, 12 * 60
@@ -328,14 +332,15 @@ end
 -- Plan steps that change an entity without an event naming it: the change
 -- journal's row names the step's action.
 local CHANGE_STEPS = { rotate_entity = "rotated", set_recipe = "changed", configure_entity = "changed",
-  copy_settings = "changed" }
+  copy_settings = "changed", wire_poles = "changed" }
 -- A direct rotate_entity tool call is the pilot's (journal_step(nil, ...)).
 local function journal_step(plan, step)
   local op = CHANGE_STEPS[step.action]
   if not op or step.platform ~= nil or not storage.journal then return end
   local ok, surface = pcall(function() return companion.get().surface.index end)
   if not (ok and surface) then return end
-  local positions = step.action == "copy_settings" and type(step.to) == "table" and step.to or { step }
+  local positions = step.action == "copy_settings" and type(step.to) == "table" and step.to
+    or step.action == "wire_poles" and { step.from, step.to } or { step }
   for _, at in ipairs(positions) do
     if type(at.x) == "number" and type(at.y) == "number" then
       journal.note(op, nil, { x = at.x, y = at.y }, surface, plan and plan.source or "pilot", plan and plan.id,
@@ -493,6 +498,37 @@ local function log_plan(plan, detail)
       code = code }
   end
 end
+-- plan_history: a ring of the last PLAN_HISTORY ended plans' summaries
+-- (ids, ticks, steps, the failing step), so plan_status answers for a plan
+-- whose full record was pruned. A few hundred bytes a row.
+local function failure_row(plan)
+  for i = #plan.outcomes, 1, -1 do
+    local outcome = plan.outcomes[i]
+    if outcome.status ~= "completed" then
+      local code = outcome.code or (type(outcome.result) == "table" and outcome.result.code) or nil
+      local text = type(outcome.error) == "string" and outcome.error or nil
+      if text and #text > 200 then text = text:sub(1, 199) .. "…" end
+      return { step = outcome.step, action = outcome.action, status = outcome.status, code = code, error = text }
+    end
+  end
+end
+local function summary_row(plan)
+  return { plan_id = plan.id, source = plan.source, status = plan.status, after_plan_id = plan.after_plan_id,
+    queued_tick = plan.queued_tick, started_tick = plan.begun_tick, finished_tick = plan.finished_tick,
+    completed_steps = plan.completed_steps, total_steps = #plan.steps, failure = failure_row(plan),
+    satisfies_chain = satisfies_chain(plan) or nil }
+end
+local function remember_plan(plan)
+  local tasks = storage.tasks
+  tasks.plan_history = tasks.plan_history or { rows = {}, next = 1 }
+  local history = tasks.plan_history
+  history.rows[history.next] = summary_row(plan)
+  history.next = history.next % M.PLAN_HISTORY + 1
+end
+local function remembered(id)
+  local history = storage.tasks.plan_history
+  for _, row in pairs(history and history.rows or {}) do if row.plan_id == id then return row end end
+end
 local function finish(task, status, detail, preserve_body, outcome)
   if type(detail) == "string" then detail = errors.plain(detail) end
   errors.scrub(outcome)
@@ -528,6 +564,7 @@ local function finish(task, status, detail, preserve_body, outcome)
     if final_status == "completed" and task.observation_error then final_status = "failed" end
     set_plan_status(task, final_status)
     log_plan(task, detail)
+    remember_plan(task)
     -- Plans chained after this one keep its final status: its record may be
     -- pruned before they start.
     local handed = M.chain_status(task)
@@ -544,6 +581,7 @@ end
 local function assign(task)
   local tasks = storage.tasks
   task.id = tasks.next_id
+  task.queued_tick = game.tick
   if task.type == "plan" then set_plan_status(task, "queued") else task.status = "queued" end
   -- Accepted and queued during a hold; the result says the hold delayed it.
   if task.type == "plan" and human_control() then task.human_control = true end
@@ -570,6 +608,7 @@ M.register_action("deconstruct_area", area_ops.deconstruct_action)
 M.register_action("upgrade_area", area_ops.upgrade_action)
 M.register_action("copy_settings", area_ops.copy_action)
 M.register_action("configure_entity", configure.action)
+M.register_action("wire_poles", wire.action)
 M.register_action("flush_fluid", transfer.flush_action)
 M.register_action("place_tiles", tiles.action)
 M.register_action("equip", equip.action)
@@ -921,8 +960,9 @@ local function plan_payload(plan)
   return {
     plan_id = plan.id, after_plan_id = plan.after_plan_id, source = plan.source,
     status = plan.status, source_tick = game.tick,
-    -- When it ended (the package bridge times a package's verify from it).
-    finished_tick = plan.finished_tick,
+    -- When it was queued, first started and ended (the package bridge times
+    -- a package's verify from its end).
+    queued_tick = plan.queued_tick, started_tick = plan.begun_tick, finished_tick = plan.finished_tick,
     -- Where the plan's next positional step acts (its first tag once done).
     surface = plan.status ~= "completed" and next_surface(plan) or plan.surface,
     -- Present only when a human hold delayed this plan: delayed, not failed.
@@ -953,7 +993,8 @@ end
 -- observation or diagnostics are built.
 local function compact_payload(plan)
   return { plan_id = plan.id, source = plan.source, status = plan.status, satisfies_chain = satisfies_chain(plan) or nil,
-    finished_tick = plan.finished_tick, source_tick = game.tick }
+    queued_tick = plan.queued_tick, started_tick = plan.begun_tick, finished_tick = plan.finished_tick,
+    source_tick = game.tick }
 end
 -- A plan_status payload of more than PLAN_STATUS_DIRECT_NODES nodes (a
 -- long plan's outcomes with their layouts and supply rows, its terminal
@@ -1008,9 +1049,15 @@ function M.plan_status(params)
     if answer == compact_payload then return answer(record.plan) end
     observe_terminal(record.plan); return plan_answer(record.plan)
   end
-  error("unknown plan_id: " .. id .. ": never queued, or it ended more than " .. math.floor(RECORD_TTL_TICKS / 3600)
-    .. " minutes ago (" .. math.floor(FAILED_RECORD_TTL_TICKS / 3600) .. " if it failed or was partial);"
-    .. " activity_log keeps the last " .. ACTIVITY_LOG_SIZE .. " plan outcomes", 0)
+  -- Its record was pruned: the summary row of the last PLAN_HISTORY plans.
+  local row = remembered(id)
+  if row then
+    local out = { summary_only = true, outcomes = {}, source_tick = game.tick }
+    for k, v in pairs(row) do out[k] = v end
+    return out
+  end
+  error("unknown plan_id: " .. id .. ": never queued, or it is older than the last " .. M.PLAN_HISTORY
+    .. " ended plans; activity_log keeps the last " .. ACTIVITY_LOG_SIZE .. " plan outcomes", 0)
 end
 function M.get(params)
   local id = tonumber(params.task_id)
@@ -2032,6 +2079,8 @@ local function dispatch(tasks)
     end
     if task.type == "plan" then set_plan_status(task, "running") else task.status = "running" end
     task.started_tick, tasks.active = task.started_tick or game.tick, task
+    -- When it first started, never moved by a hold (started_tick is).
+    task.begun_tick = task.begun_tick or game.tick
     if task.type == "plan" and task.start_inventory == nil then task.start_inventory = inventory_snapshot() end
     if task.type ~= "plan" then local ok, err = pcall(runners[task.type].start, task); if not ok then finish(task, "failed", caught("task:" .. task.type .. ":start", err)); return end end
   end

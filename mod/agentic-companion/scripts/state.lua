@@ -28,6 +28,9 @@ function M.init()
   storage.tasks = {
     next_id = tasks.next_id or 1,
     records = tasks.records or {},
+    -- The last tasks.PLAN_HISTORY ended plans' summary rows, a ring
+    -- {rows, next}: plan_status answers from it once a record is pruned.
+    plan_history = tasks.plan_history or { rows = {}, next = 1 },
     queue = tasks.queue or {},
     active = tasks.active,
     last_finished_tick = tasks.last_finished_tick,
@@ -324,6 +327,8 @@ function M.init()
   -- since the save gained the ring, and recent, the last few {tick, where,
   -- error}, oldest first. An older save starts it empty.
   storage.handler_errors = storage.handler_errors or { count = 0, recent = {} }
+  -- power_history.lua's samples: {networks = {[id] = ring}}.
+  storage.power_history = storage.power_history or { networks = {} }
   -- Bot-set watches (watches.lua): next_id; list, every role's watches in
   -- the order set ({id, role, kind, item, fluid, per_min, line, at, force,
   -- surface, armed, value, made, fired_tick, clear_since});

@@ -14,6 +14,7 @@ local output_targets = require("scripts.output_target")
 local jobs = require("scripts.jobs")
 local inserter_rate = require("scripts.inserter_rate")
 local craft = require("scripts.actions.craft")
+local directions = require("scripts.directions")
 
 local M = {}
 
@@ -733,6 +734,13 @@ local function can_place_one(c, surface, item, position, direction)
     position = { x = pos.x, y = pos.y },
     direction = direction,
   }
+  -- The game builds a two-direction or unturnable entity facing another way
+  -- than asked: the check uses (and returns) the direction it will face.
+  local warning = directions.warning(entity_proto, direction)
+  if warning then
+    identity.direction_warning = warning
+    if warning.will_face then direction = warning.will_face; identity.direction = direction end
+  end
   -- Everything the check reads, not only the centre, must be charted: an
   -- answer about a box or a pump's water reaching into uncharted land would
   -- reveal its terrain.
@@ -905,6 +913,68 @@ end
 
 -- -------------------------------------------------------- describe_prototype
 
+-- The inventories a prototype gives an entity of its type, by role, at
+-- normal quality ({fuel, burnt_result, chest, source, result, input,
+-- modules, ammo}); nil when it has none.
+local SLOT_INVENTORIES = {
+  container = { chest = "chest" }, ["logistic-container"] = { chest = "chest" },
+  ["infinity-container"] = { chest = "chest" }, ["linked-container"] = { chest = "linked_container_main" },
+  furnace = { source = "furnace_source", result = "furnace_result" },
+  lab = { input = "lab_input" }, ["ammo-turret"] = { ammo = "turret_ammo" },
+  ["cargo-wagon"] = { chest = "cargo_wagon" }, car = { chest = "car_trunk" },
+}
+local function entity_slots(ent, burner)
+  local out, any = {}, false
+  local function put(role, value)
+    if type(value) == "number" and value > 0 then out[role], any = value, true end
+  end
+  if burner then
+    put("fuel", select(2, pcall(function() return burner.fuel_inventory_size end)))
+    put("burnt_result", select(2, pcall(function() return burner.burnt_inventory_size end)))
+  end
+  local kind = select(2, pcall(function() return ent.type end))
+  for role, inventory in pairs(SLOT_INVENTORIES[kind] or {}) do
+    local index = defines.inventory[inventory]
+    if index then put(role, select(2, pcall(function() return ent.get_inventory_size(index) end))) end
+  end
+  put("modules", select(2, pcall(function() return ent.module_inventory_size end)))
+  return any and out or nil
+end
+
+local PORT_STEP = { [0] = { 0, -1 }, [4] = { 1, 0 }, [8] = { 0, 1 }, [12] = { -1, 0 } }
+-- The fluid ports of a prototype facing north (direction 0): per fluidbox
+-- (fluidbox, its index; production_type; filter) each pipe connection's
+-- position from the entity's centre, the way it faces (direction), where a
+-- pipe joining it stands (target), flow (input, output, input-output) and
+-- kind (underground or linked; normal is omitted). nil when none.
+local function fluid_ports(ent)
+  local ok, boxes = pcall(function() return ent.fluidbox_prototypes end)
+  if not (ok and type(boxes) == "table") then return nil end
+  local out = {}
+  for i, box in ipairs(boxes) do
+    local production = select(2, pcall(function() return box.production_type end))
+    local filter = select(2, pcall(function() return box.filter and box.filter.name end))
+    local ok_c, connections = pcall(function() return box.pipe_connections end)
+    for _, connection in ipairs(ok_c and type(connections) == "table" and connections or {}) do
+      local at = type(connection.positions) == "table" and vec_xy(connection.positions[1])
+      if at and #out < 16 then
+        local step = PORT_STEP[connection.direction]
+        local row = { fluidbox = select(2, pcall(function() return box.index end)) or i,
+          position = at, direction = connection.direction, flow = connection.flow_direction,
+          production_type = type(production) == "string" and production or nil,
+          filter = type(filter) == "string" and filter or nil }
+        if step then row.target = { x = at.x + step[1], y = at.y + step[2] } end
+        if connection.connection_type and connection.connection_type ~= "normal" then
+          row.kind = connection.connection_type
+          row.max_underground_distance = connection.max_underground_distance
+        end
+        out[#out + 1] = row
+      end
+    end
+  end
+  return out[1] and out or nil
+end
+
 local function describe_entity(ent, item_name, force)
   local out = { kind = "entity", entity = ent.name }
 
@@ -1012,6 +1082,18 @@ local function describe_entity(ent, item_name, force)
 
   ok, v = pcall(function() return ent.belt_speed end)
   if ok and type(v) == "number" then out.belt_speed = v end
+
+  -- The directions it can face (directions.lua) and its slots, item stack
+  -- and fluid ports, as the prototype gives them.
+  out.directions = directions.of(ent)
+  local slots = entity_slots(ent, burner)
+  if slots then out.slots = slots end
+  if item_name and prototypes.item[item_name] then
+    ok, v = pcall(function() return prototypes.item[item_name].stack_size end)
+    if ok and type(v) == "number" then out.stack_size = v end
+  end
+  local ports = fluid_ports(ent)
+  if ports then out.fluid_ports = ports end
 
   -- An asteroid: its health and resistances, [{type, decrease, percent}]
   -- (flat decrease, then percent, by damage type).

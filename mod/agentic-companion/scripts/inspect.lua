@@ -24,6 +24,8 @@ local inserter_rate = require("scripts.inserter_rate")
 -- read there (its silo block reports the rocket).
 local ROCKET_TYPES = require("scripts.actions.approach").ROCKET_TYPES
 
+local SPLITTER_TYPES = { splitter = true, ["lane-splitter"] = true }
+
 local M = {}
 
 local SEARCH_RADIUS = 1.5
@@ -322,6 +324,13 @@ local function inspect_one(position, c)
     out.landing_pad = { inventory = stock, requests = requests.read(e) }
   end
 
+  -- A splitter's priorities and filter, defaults included (settings shows
+  -- only what differs from the defaults).
+  if SPLITTER_TYPES[e.type] then
+    local ok_split, current = pcall(entity_settings.current, e)
+    if ok_split and current and current.splitter then out.splitter = current.splitter end
+  end
+
   -- Items on each lane (left and right along the belt) and how they mix.
   local ok_lanes, lanes, mix = pcall(belt_trace.lanes, e)
   if ok_lanes and lanes then out.lanes, out.lane_mix = lanes, mix end
@@ -427,7 +436,8 @@ end
 -- inspect {area}: the own entities (never a character) in one area of at
 -- most blueprints.MAX_SIDE a side, every chunk under it charted, as compact
 -- rows: name, position, direction, and a ghost's entity, a crafter's recipe,
--- a pipe's or tank's fluid or an underground belt's belt_to_ground_type. At
+-- a pipe's or tank's fluid, an underground belt's belt_to_ground_type or a
+-- splitter's input_priority, output_priority and filter when set. At
 -- most AREA_ROWS rows; omitted counts the rest. Three bounded engine reads of the area (no wider search), then about
 -- AREA_PER_ROW work items a row, spread over ticks. An exact position read
 -- gives the full detail.
@@ -451,6 +461,15 @@ local function area_row(e)
   elseif e.type == "underground-belt" then
     local ok, end_type = pcall(function() return e.belt_to_ground_type end)
     if ok then row.belt_to_ground_type = end_type end
+  elseif SPLITTER_TYPES[e.type] then
+    -- Only what differs from the defaults (none, none, no filter).
+    local ok, current = pcall(entity_settings.current, e)
+    local split = ok and current and current.splitter
+    if split then
+      if split.input_priority ~= "none" then row.input_priority = split.input_priority end
+      if split.output_priority ~= "none" then row.output_priority = split.output_priority end
+      if split.filter then row.filter = split.filter end
+    end
   end
   return row
 end

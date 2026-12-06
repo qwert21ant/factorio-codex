@@ -385,6 +385,16 @@ check(not overlap.ok and overlap.failed[1].code == "LAYOUT_OVERLAP" and overlap.
   "overlapping layout entities are LAYOUT_OVERLAP with a 0-based index")
 local unknown = dry({ anchor = { x = 10, y = 10 }, entities = { { name = "warp-drive", dx = 0, dy = 0 } } })
 check(not unknown.ok and unknown.failed[1].code == "UNKNOWN_ENTITY", "an unknown entity is UNKNOWN_ENTITY")
+-- A steam engine faces north or east only: asked for west it is built facing
+-- east, and the dry run says so (directions.lua).
+local turned = dry({ anchor = { x = 10, y = 10 }, entities = {
+  { name = "steam-engine", dx = 2.5, dy = 1.5, direction = 12 }, { name = "wooden-chest", dx = 6.5, dy = 0.5, direction = 4 } } })
+local engine_row
+for _, row in ipairs(turned.placed or {}) do if row.name == "steam-engine" then engine_row = row end end
+local warned = turned.direction_warnings or {}
+check(turned.ok and engine_row and engine_row.direction == 4 and #warned == 1 and warned[1].index == 0
+  and warned[1].requested == 12 and warned[1].will_face == 4 and warned[1].note:find("faces only 0, 4", 1, true),
+  "a dry run builds a two-direction entity the way the game will and warns: requested and will_face")
 local locked = dry({ anchor = { x = 10, y = 10 }, entities = {
   { name = "assembling-machine-1", dx = 1.5, dy = 1.5, recipe = "locked-thing" },
   { name = "stone-furnace", dx = 5, dy = 1, recipe = "iron-gear-wheel" } } })

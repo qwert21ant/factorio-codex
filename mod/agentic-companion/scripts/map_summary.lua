@@ -2032,6 +2032,15 @@ local function cover(row, net, env, solar_w, other_w, surface)
   return out
 end
 
+-- One network's production watts (the statistics' five-second average) or
+-- nil when unreadable, its satisfaction as the power rows give it, and the
+-- engine reads it made (power_history's sample).
+function M.network_sample(net)
+  local by_kind, reads = production_by_kind(net)
+  local production = by_kind and total_of(by_kind) or nil
+  return production, satisfaction_of(net, production), reads
+end
+
 -- Rows for a surface's networks, most capacity first, at most `limit`, and
 -- how many the limit left out.
 function M.build_power(surface, limit)

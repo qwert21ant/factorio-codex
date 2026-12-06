@@ -68,6 +68,7 @@ local platforms = require("scripts.platforms")
 local surfaces = require("scripts.surfaces")
 local supply = require("scripts.actions.supply")
 local inserter_rate = require("scripts.inserter_rate")
+local directions = require("scripts.directions")
 
 -- The liquids a site may be near (site.near_liquid); near_water is water.
 local LIQUIDS = { water = true, lava = true, ["heavy-oil"] = true, ["ammoniacal-solution"] = true }
@@ -346,8 +347,13 @@ local function prepare(c, layout, surface)
       local code, message = nil, nil
       if e.settings then code, message = entity_settings.check_prototype(proto, e.settings) end
       if code then failed[#failed + 1] = { index = i - 1, code = code, reason = message } end
+      -- The direction the game will build it facing (directions.lua): a
+      -- two-direction or unturnable entity may face another way than asked.
+      local direction = math.floor(e.direction or 0) % 16
+      local warning = directions.warning(proto, direction)
+      if warning and warning.will_face then direction = warning.will_face end
       variant.entities[#variant.entities + 1] = { index = i - 1, item = item, proto = proto, dx = e.dx, dy = e.dy,
-        direction = math.floor(e.direction or 0) % 16, recipe = e.recipe, insert = e.insert, settings = e.settings,
+        direction = direction, direction_warning = warning, recipe = e.recipe, insert = e.insert, settings = e.settings,
         mirror = e.mirror, belt_to_ground_type = proto.type == "underground-belt" and belt_end(e) or nil,
         _blueprint = e._blueprint, _insert_plan = e._insert_plan }
     end
@@ -2728,6 +2734,22 @@ local function layout_request(c, params)
   return request
 end
 
+-- Entities the game would build facing another way than the layout asks
+-- (directions.lua): {index (0-based into entities), name, requested,
+-- will_face (nil when unknown), directions, note}; placed carries the
+-- direction they will face.
+local function direction_warnings(result)
+  local rows = {}
+  for _, p in ipairs(result.placements or {}) do
+    local w = p.entity and p.entity.direction_warning
+    if w then
+      rows[#rows + 1] = { index = p.entity.index, name = p.entity.proto.name, requested = w.requested,
+        will_face = w.will_face, directions = w.directions, note = w.note }
+    end
+  end
+  return rows[1] and rows or nil
+end
+
 -- The check_only answer of a ghost layout: what would be ghosted, what
 -- stands already, what waits for planned foundation, and the items.
 local function ghost_report(ctx, result, extra)
@@ -2740,7 +2762,8 @@ local function ghost_report(ctx, result, extra)
     tiles = result.foundation and { would_place = #plan.tiles, already = result.foundation.already,
       failed = result.foundation.failed, omitted_failed = result.foundation.omitted_failed } or nil,
     already = noted(result, "ALREADY"), needs_planned_tiles = noted(result, "NEEDS_PLANNED_TILES"),
-    failed = result.failed, materials = materials, missing = missing and #missing > 0 and missing or nil }
+    failed = result.failed, materials = materials, missing = missing and #missing > 0 and missing or nil,
+    direction_warnings = direction_warnings(result) }
   for k, v in pairs(extra or {}) do out[k] = v end
   return out
 end
@@ -2785,6 +2808,7 @@ local function report(c, result, extra, s)
   for i, step in ipairs(steps) do placed[i] = placed_row(step) end
   local out = { check_only = true, ok = #result.failed == 0, anchor = result.anchor, rotation = result.rotation,
     placed = placed, failed = result.failed, materials = materials(c, steps),
+    direction_warnings = direction_warnings(result),
     clears = result.clears and result.clears > 0 and result.clears or nil, ground_items = ground_notes(result),
     unobtainable = unobtainable(c, steps),
     -- Recipes not researched yet: facts, never failures of the dry run.

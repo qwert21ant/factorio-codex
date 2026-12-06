@@ -8,6 +8,7 @@ local registry = require("scripts.registry")
 local approach = require("scripts.actions.approach")
 local output_targets = require("scripts.output_target")
 local placement_geometry = require("scripts.placement_geometry")
+local directions = require("scripts.directions")
 local supply = require("scripts.actions.supply")
 local transfer = require("scripts.actions.transfer")
 local craft = require("scripts.actions.craft")
@@ -317,6 +318,11 @@ function M.adopt(task, c, e, direction, mirror, end_type)
     return { status = "failed", detail = mismatch, outcome = { code = "UNDERGROUND_CONFIGURATION_MISMATCH",
       underground = M.underground_pairing(e) } }
   end
+  -- A two-direction or unturnable entity faces the way the game gives it
+  -- (directions.lua): asking a steam engine for west is asking for east.
+  local ok_proto, proto = pcall(function() return e.prototype end)
+  local will_face = ok_proto and proto and directions.resolve(proto, direction)
+  if will_face then direction = will_face end
   local turn = e.supports_direction and e.direction ~= direction
   local ok_read, mirrored = pcall(function() return e.mirroring == true end)
   local flip = mirror ~= nil and (not ok_read or mirrored ~= (mirror == true))

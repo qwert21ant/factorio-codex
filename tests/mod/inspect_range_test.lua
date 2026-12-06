@@ -421,6 +421,18 @@ local unreadable_pair = inspect.inspect({ targets = { underground.position } }).
 check(unreadable_pair.belt_to_ground_type == "output" and unreadable_pair.underground_neighbour == nil,
   "an unreadable pairing does not invent an unpaired result or erase the readable end type")
 
+-- A splitter read at its position gives its priorities and filter, the
+-- defaults included.
+local splitter = mock.entity({ valid = true, name = "splitter", type = "splitter", position = { x = 29.5, y = 1 },
+  force = body.force, direction = 4, splitter_input_priority = "left", splitter_output_priority = "none" })
+found_entity = splitter
+local split = inspect.inspect({ targets = { splitter.position } }).entities[1]
+check(split.splitter and split.splitter.input_priority == "left" and split.splitter.output_priority == "none"
+  and split.splitter.filter == false, "a splitter's priorities and filter are read, defaults included")
+splitter.splitter_output_priority, splitter.splitter_filter = "right", { name = "iron-plate" }
+split = inspect.inspect({ targets = { splitter.position } }).entities[1]
+check(split.splitter.output_priority == "right" and split.splitter.filter == "iron-plate", "a splitter's filter is named")
+
 -- Exact construction and repair readiness does not claim dispatch/completion.
 local native_calls = 0
 local network = { all_construction_robots = 3, available_construction_robots = 0,
@@ -529,6 +541,8 @@ do
       ghost_name = "transport-belt" }),
     mock.entity({ valid = true, name = "underground-belt", type = "underground-belt", direction = 4,
       position = { x = 16.5, y = 12.5 }, belt_to_ground_type = "output" }),
+    mock.entity({ valid = true, name = "splitter", type = "splitter", direction = 4, position = { x = 18.5, y = 13 },
+      splitter_input_priority = "none", splitter_output_priority = "left", splitter_filter = { name = "coal" } }),
     -- reaches in from a chunk that is not charted
     mock.entity({ valid = true, name = "storage-tank", type = "storage-tank", direction = 0, position = { x = -1.5, y = 10.5 } }),
   }
@@ -549,12 +563,13 @@ do
   local area = { left_top = { x = 0, y = 0 }, right_bottom = { x = 64, y = 64 } }
   local read = inspect.inspect({ area = area })
   local rows = read.entities
-  check(#rows == 4 and rows[4].belt_to_ground_type == "output" and rows[1].name == "assembling-machine-1" and rows[1].recipe == "iron-gear-wheel"
+  check(#rows == 5 and rows[5].output_priority == "left" and rows[5].filter == "coal" and rows[5].input_priority == nil
+    and rows[4].belt_to_ground_type == "output" and rows[1].name == "assembling-machine-1" and rows[1].recipe == "iron-gear-wheel"
     and rows[1].direction == 4 and rows[1].position.x == 10.5
     and rows[2].name == "pipe" and rows[2].fluid == "water" and rows[3].ghost_name == "transport-belt"
     and read.omitted == nil and read.area.right_bottom.x == 64
     and read.evidence_class == "fresh_exact_local_and_charted_remote",
-    "an area read lists own entities as compact rows (an underground belt with its end), never a character or an entity whose chunk is uncharted")
+    "an area read lists own entities as compact rows (an underground belt with its end, a splitter with what is set), never a character or an entity whose chunk is uncharted")
   local own_force = #queries == 3
   for _, filter in ipairs(queries) do
     own_force = own_force and filter.force == body.force and filter.area.left_top.x == 0 and filter.area.right_bottom.y == 64
@@ -565,7 +580,7 @@ do
   inspect.AREA_ROWS = 1
   local capped = inspect.inspect({ area = area })
   inspect.AREA_ROWS = cap
-  check(#capped.entities == 1 and capped.omitted == 4, "an area read past its row cap counts the rest as omitted")
+  check(#capped.entities == 1 and capped.omitted == 5, "an area read past its row cap counts the rest as omitted")
 
   queries = {}
   local function refused(params, pattern, label)

@@ -5,9 +5,11 @@
 -- power_graph {area | positions, surface?}: the poles in an area (at most
 -- blueprints.MAX_SIDE a side, all charted) or at up to MAX_POSITIONS
 -- positions, each with its network id, its supply distance and its copper
--- wire neighbours: `wires` lists the neighbours among the poles read (by
--- index), `outside` the ones beyond them (name, position, network), so the
--- poles linking the area to the rest of the grid show. A power switch is a
+-- wire neighbours: `wires` lists every pole at the other end of a wire with
+-- its name and position, by index (i) when it is among the poles read, else
+-- marked outside with its network, and such a pole is a boundary one, so
+-- the poles linking the area (or the positions) to the rest of the grid
+-- show. A power switch is a
 -- pole here with `switch_on`. networks has one row per network those poles
 -- are on, from the registry's network aggregates (no walk): generators by
 -- power kind, accumulators and consumers (counts), its nominal demand. With
@@ -263,20 +265,27 @@ local function graph_step(state, budget)
       local row = { i = i, name = e.name, position = at(e.position), network = read(function() return e.electric_network_id end) }
       if e.type == "power-switch" then row.switch_on = read(function() return e.power_switch_state end) == true
       else row.supply = supply_distance(e) end
-      local wires, outside = {}, {}
+      -- Every copper wire with the pole at its other end: i when that pole
+      -- is listed, outside (and its network) when it is not.
+      local wires = {}
       for _, other in ipairs(neighbours(e)) do
         local j = state.index[other.unit_number]
-        if j then wires[#wires + 1] = j
+        if j then wires[#wires + 1] = { i = j, name = other.name, position = at(other.position) }
         elseif own(state, c, other) then
-          outside[#outside + 1] = { name = other.name, position = at(other.position),
+          wires[#wires + 1] = { name = other.name, position = at(other.position), outside = true,
             network = read(function() return other.electric_network_id end) }
+          row.boundary = true
         else
           row.hidden_wires = (row.hidden_wires or 0) + 1
         end
       end
-      table.sort(wires)
+      table.sort(wires, function(a, b)
+        if (a.i ~= nil) ~= (b.i ~= nil) then return a.i ~= nil end
+        if a.i and b.i then return a.i < b.i end
+        if a.position.y ~= b.position.y then return a.position.y < b.position.y end
+        return a.position.x < b.position.x
+      end)
       row.wires = wires
-      if outside[1] then row.outside = outside end
       state.rows[#state.rows + 1] = row
     end
   end
@@ -321,7 +330,7 @@ local function graph_step(state, budget)
     networks[#networks + 1] = row
   end
   local boundary = 0
-  for _, row in ipairs(state.rows) do if row.outside then boundary = boundary + 1 end end
+  for _, row in ipairs(state.rows) do if row.boundary then boundary = boundary + 1 end end
   return {
     tick = game.tick, surface = state.surface,
     first_tick = state.first_tick ~= game.tick and state.first_tick or nil,
