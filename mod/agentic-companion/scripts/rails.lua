@@ -136,6 +136,8 @@ function M.normal_direction(kind, d)
     d = d - 1
   end
   if HALF_TURN_SAME[kind] then d = d % 8 end
+  -- A ramp faces 4 ways: 2 is read back as 0, 6 as 4 (2.0.77).
+  if kind == "ramp" then d = d - d % 4 end
   return d, note
 end
 
@@ -468,7 +470,8 @@ function M.describe(proto)
     return { directions = { 0, 2, 4, 6, 8, 10, 12, 14 },
       note = "Rolling stock stands on a rail, its centre on the track line; direction picks which of the rail's two "
         .. "headings it faces (the nearer one, ties clockwise). Placed within reach of another car on the same "
-        .. "track it couples: centres 7 tiles apart (joint 4 + connection 3)." }
+        .. "track it couples: centres 7 tiles apart (joint 4 + connection 3). An inserter beside a wagon reaches it "
+        .. "from the 6 tiles along each side, from 3 tiles before its centre to 3 after." }
   end
 end
 

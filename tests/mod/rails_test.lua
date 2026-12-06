@@ -54,6 +54,11 @@ check(rails.snap(proto("inserter", "inserter"), { x = 0.5, y = 0.5 }, 0) == nil,
 check(rails.normal_direction("straight", 12) == 4 and rails.normal_direction("half", 10) == 2,
   "a straight or half-diagonal piece reads direction % 8 back")
 check(rails.normal_direction("curve_a", 12) == 12, "curved pieces keep all 8 directions")
+check(rails.normal_direction("ramp", 6) == 4 and rails.normal_direction("ramp", 10) == 8, "a rail ramp faces 4 ways")
+local ramp = rails.snap({ name = "rail-ramp", type = "rail-ramp" }, { x = 30, y = -20 }, 6)
+check(ramp.x == 30 and ramp.y == -19, "a ramp snaps like curve A (2.0.77: direction 6 at (30, -20) stood at (30, -19))")
+local elevated = rails.snap({ name = "elevated-curved-rail-a", type = "elevated-curved-rail-a" }, { x = 30, y = -20 }, 4)
+check(elevated.x == 30 and elevated.y == -19, "elevated pieces snap as their ground pieces")
 local d, note = rails.normal_direction("curve_b", 5)
 check(d == 4 and note ~= nil, "an odd direction is none of a rail's and is noted")
 
