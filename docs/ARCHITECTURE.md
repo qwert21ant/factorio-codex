@@ -28,7 +28,9 @@ registered in `scripts/rpc.lua`. The mod owns everything deterministic:
   replaces or teleports a character; other players become spectators.
 - **The FIFO.** Physical work runs as plans of steps in one queue
   (`scripts/tasks.lua`, `scripts/actions/`). Walking, reach, mining, crafting,
-  inventory and placement are the game's own; nothing is free.
+  inventory and placement are the game's own; nothing is free. A plan keeps
+  its queued, started and finished ticks; the last 100 ended plans keep a
+  summary row after their full record is pruned.
 - **Reads.** `factory_status`, `map_summary`, `observe_local`,
   `inspect_entity`, placement searches and dry runs read charted state only.
   `factory_status` lists at most 10 lines, worst first, and counts every line
@@ -38,8 +40,13 @@ registered in `scripts/rpc.lua`. The mod owns everything deterministic:
   rows (`scripts/inspect.lua`). `belt_graph` folds a belt system into a
   graph (`scripts/belt_trace.lua`), `power_graph` and `power_removal` read
   poles, copper wires and a dry pole removal (`scripts/power_graph.lua`),
-  and `map_render` draws an area as text (`scripts/map_render.lua`). Heavy
-  reads run as jobs spread over ticks (`scripts/jobs.lua`).
+  and `map_render` draws an area as text, with its terrain and resources
+  when asked (`scripts/map_render.lua`). `power_history`
+  (`scripts/power_history.lua`) samples the busiest electric networks once a
+  second into bounded rings and reads a window of them. The directions an
+  entity can face come from its prototype (`scripts/directions.lua`), so
+  `describe_prototype`, `can_place` and layout dry runs agree with what the
+  game builds. Heavy reads run as jobs spread over ticks (`scripts/jobs.lua`).
 - **Line tracking** (`scripts/autonomy.lua`), auto-supply, the power model,
   charting and blueprints, as listed in the README's "What the mod does by
   itself".

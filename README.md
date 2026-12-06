@@ -61,6 +61,10 @@ factorio-codex belt graph --position '{"x":-29.5,"y":-107.5}' --direction both
 factorio-codex power graph --area '{"left_top":{"x":-40,"y":-120},"right_bottom":{"x":0,"y":-90}}'
 factorio-codex power removal --positions '[{"x":-20.5,"y":-100.5},{"x":-14.5,"y":-100.5}]'
 factorio-codex map render --area '{"left_top":{"x":-40,"y":-120},"right_bottom":{"x":0,"y":-90}}' --text
+factorio-codex map render --area '{"left_top":{"x":-40,"y":-120},"right_bottom":{"x":0,"y":-90}}' --layers entities,terrain,resources --text
+factorio-codex catalog describe --names steam-engine,boiler
+factorio-codex power history --window-ticks 3600
+factorio-codex power wire --from '{"x":-20.5,"y":-100.5}' --to '{"x":-11.5,"y":-100.5}'
 factorio-codex plan submit --schema --step build_layout
 factorio-codex plan submit plan.json
 factorio-codex plan wait 42
@@ -74,8 +78,8 @@ compact by default; `--full` includes the server's diagnostic. Waiting on
 a plan from a fresh process uses the same ID. A failed, partial or cancelled
 plan exits with 2 from `plan wait`; request and argument errors exit with 1.
 
-Three reads answer layout questions in one call, from charted own entities
-only, and change nothing:
+These reads answer layout questions in one call, from charted land only,
+and change nothing:
 
 - `belt graph` folds the belts around a position into a graph: straight
   segments (from, to, length), turns, underground pairs, splitters with their
@@ -86,17 +90,46 @@ only, and change nothing:
   Sources (inserters, drills, output loaders), consumers (inserters taking
   from the belt, input loaders), dead ends, unwalked neighbours, chart exits
   and `truncated` (`--max-belts`, default 400, up to 1000) come with it.
-- `power graph` lists the poles in an area or at positions with their copper
-  wire neighbours, the poles wired to poles outside, and one row per network
-  (generators, accumulators and consumers from the mod's registry); with an
-  area, also the consumers on no network. `power removal` is a dry run of
+- `power graph` lists the poles in an area or at positions with every copper
+  wire: the pole at its other end with its name and position, by index when
+  it is listed, else marked outside with its network (the pole is then a
+  boundary one); one row per network (generators, accumulators and consumers
+  from the mod's registry); with an area, also the consumers on no network. `power removal` is a dry run of
   removing poles (positions, or an area with `--name`): which pieces of the
   grid keep a generator, which poles are cut off, and which consumers lose
   power (`uncovered`: only removed poles covered them; `isolated`: only
   cut-off poles do).
-- `map render` draws an area of at most 64 x 64 tiles as text, two
-  characters a tile, with labelled axes, a legend of the glyphs used and the
-  machines by number. `--text` prints the grid and legend instead of JSON.
+- `map render` draws an area of at most 64 x 64 tiles anywhere charted as
+  text, two characters a tile, with labelled axes, a legend of the glyphs
+  used and the machines by number. `--layers` picks what it reads (default
+  `entities`): `terrain` adds liquid tiles `~`, cliffs `%`, trees `t` and
+  rocks `r`; `resources` adds every resource tile, also under buildings, as
+  a letter and an amount level 1-4 (bounds in the legend). A cell shows a
+  building first, then a cliff, a resource, a rock, a tree, a liquid tile.
+  The JSON keeps what a glyph hides: each resource's tiles, total and exact
+  amounts in row runs, the tiles under buildings (`covered`), liquid tiles
+  in runs and cliff positions. `--text` prints the grid, legend, resource
+  totals and terrain counts instead of JSON.
+- `power history` gives each network's minimum and average satisfaction,
+  production and demand over the last `--window-ticks` (at most ten
+  minutes), from samples the mod takes once a second of the 16 busiest
+  networks; no polling is needed.
+- `catalog describe` gives an entity's `directions` (`[0, 4]` for a steam
+  engine, `[0]` for a chest), `slots` by role, its item's `stack_size` and
+  its `fluid_ports` facing north. `build check` and a `build layout`
+  dry run check the direction the game will build: asking a steam engine
+  for 12 gives 4, with a `direction_warning` (`direction_warnings` in a
+  layout) naming the requested and the actual direction.
+
+`power wire --from --to` strings a copper wire between two standing poles,
+also on one network (`build connect --kind power` only routes new poles);
+`--remove true` takes it down. It is a one-step plan (also the plan step
+`wire_poles`): the body walks within reach of each pole; wires cost no item.
+
+`plan wait` and `plan status` give a plan's `queued_tick`, `started_tick`
+and `finished_tick`. The last 100 ended plans stay readable: once a plan's
+full record is pruned it answers with `summary_only: true`, its status,
+ticks, steps and failing step.
 
 ## Quickstart
 
@@ -552,15 +585,17 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | `map_summary` | both | full flow graph of the charted factory on one surface (`surface`; `"all"` sums flows); `include` adds `stockpiles`, `sites`, `patches`, `power`, `problems`, `flows_all` |
 | `observe_local`, `inspect_entity` | both | nearby entities and exact entity state with settings, temperature and `frozen`, up to 64 positions (own entities anywhere charted; `surface` on `inspect_entity`), or an `area` of at most 64 x 64 charted tiles listing own entities as compact rows (an underground belt with `belt_to_ground_type`); belts give `lanes` and `lane_mix`, inserters `holding`, and `trace: up\|down` walks belt lanes to their sources over own belts in charted chunks |
 | `belt_graph` | both | the belt system around a belt as a graph: segments, turns, underground pairs, splitters (priorities, filter), loaders with lane contents; edges with lane mapping and splitter sides; sources, consumers, ends, unwalked neighbours, chart exits; `direction: up\|down\|both`, up to 1,000 belts |
-| `power_graph`, `power_removal` | both | poles in an area or at positions with copper wire neighbours, poles wired outside, networks (generators, accumulators, consumers); `power_removal` is a dry run listing cut-off poles and consumers that would lose power |
-| `map_render` | both | a text map of an area of at most 64 x 64 tiles, two characters a tile, with axes, legend and numbered machines |
+| `power_graph`, `power_removal` | both | poles in an area or at positions with every copper wire (the far pole's name and position, inside or outside), boundary poles, networks (generators, accumulators, consumers); `power_removal` is a dry run listing cut-off poles and consumers that would lose power |
+| `power_history` | both | per network over the last minutes: satisfaction min, average and last, short samples, production and demand min, average and max, from the mod's own once-a-second samples |
+| `map_render` | both | a text map of an area of at most 64 x 64 tiles, two characters a tile, with axes, legend and numbered machines; `layers` adds terrain (liquid, cliffs, trees, rocks) and resources (amount levels, exact amounts in the JSON, also under buildings) |
 | `can_place`, `find_placement` | both | placement checks anywhere charted, on any surface (`surface`), with surface conditions; `find_placement` lists candidates nearest first (a drill's with its `resource_coverage`), and its `fluid` picks the liquid an offshore pump pumps |
 | `production_requirements`, `progression_status`, `describe_prototype` | both | recipe arithmetic with each raw material's `roots` (planet and how it is gathered), `unobtainable` and, with `planet`, `surface_limited` recipes; research; prototypes |
-| `plan_status` | both | one exact plan, optionally waiting up to 25 s |
+| `plan_status` | both | one exact plan with its queued, started and finished ticks, optionally waiting up to 25 s; a summary row for the last 100 ended plans |
 | `get_items` | full | fetch, craft or gather `count` of an item |
 | `queue_plan`, `run_plan` | full | 1-200 plan steps; `queue_plan` returns at once |
 | `walk_to`, `mine`, `pickup_items`, `place_entity`, `craft_items`, `insert_items`, `extract_items`, `set_recipe`, `rotate_entity`, `build_plan`, `start_research` | full | single physical actions |
 | `move_entity`, `explore`, `build_ghosts`, `deconstruct_area`, `upgrade_area`, `copy_settings` | full | one-step plans: move a building with its contents, scout and chart, build ghosts by hand, clear or upgrade an area, copy settings |
+| `wire_poles` | full | a copper wire strung between two standing poles, or taken down; the body walks to both |
 | `configure_entity` | full | inserter filters, mode and stack size, splitter priorities and filter, chest slot limit or storage filter, asteroid collector filters, silo `auto_requests`; walks there (with `platform`: at once, no body), changes only what is named, reads back |
 | `set_requests` | full | requests of a requester or buffer chest or a landing pad (`merge`, `set`, `remove`), or of a platform hub (`target: {platform}`, at once, with `import_from`), or the body's own personal requests and `trash` (`target: "character"`, at once, after logistic robotics); only robots and platforms deliver, `network: null` when no roboport covers a chest |
 | `create_platform` | full | register a space platform over the body's planet, at once; it waits for its starter pack |
