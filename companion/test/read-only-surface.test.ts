@@ -16,7 +16,7 @@ describe("strategist read-only MCP surface", () => {
       "blueprint_place", "build_layout", "can_place", "connect_entities", "connect_status",
       "describe_prototype", "factory_status", "find_placement", "inspect_entity", "map_summary", "next_event", "observe_local",
       "place_tiles", "plan_status", "platform_status", "production_requirements", "progression_status", "set_watch", "clear_watch",
-      "belt_graph", "power_graph", "power_removal", "map_render", "power_history"].sort());
+      "belt_graph", "power_graph", "power_removal", "map_render", "power_history", "rail_route", "train_status", "train_history"].sort());
   });
 
   it("does not create a body and read calls never enter the physical FIFO lane", async () => {

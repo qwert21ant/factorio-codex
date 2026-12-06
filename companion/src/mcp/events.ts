@@ -33,6 +33,13 @@ export interface LossRow {
   name: string; position: { x: number; y: number }; surface?: string; count: number; tick: number;
   killed_by?: { name?: string; type?: string; force?: string };
 }
+/** A train of the force that stopped for a reason (trains.lua): no_path,
+ *  destination_full or no_fuel, with its id, position and, for no_path,
+ *  the station it heads for. */
+export interface TrainStop {
+  tick: number; event: "no_path" | "destination_full" | "no_fuel"; train: number;
+  position?: { x: number; y: number }; surface?: string; heading_for?: string;
+}
 /** The mod's cheap event_state probe. */
 export interface EventState {
   tick: number; queue_depth: number; fifo_empty: boolean; human_hold: boolean;
@@ -58,6 +65,8 @@ export interface EventState {
   watch_fired?: WatchFiring[];
   /** The newest own loss's tick and the last few losses, oldest first (mod 0.32 on). */
   last_loss_tick?: number; losses?: LossRow[];
+  /** The newest train stop's tick and the last few, oldest first (mod 0.42 on). */
+  last_train_event_tick?: number; train_events?: TrainStop[];
 }
 /** A watch the role set (set_watch) crossing its threshold. */
 export interface WatchFiring {
@@ -108,7 +117,8 @@ const wakes = (row: SpaceEvent) => !(row.kind === "cargo_delivered" && row.platf
 
 /** Blocks until something the pilot should act on happens: a plan ends, a
  *  research finishes, the FIFO empties, a machine problem appears, one of the
- *  role's watches fires, own entities are destroyed, a package fails its
+ *  role's watches fires, own entities are destroyed, a train stops with no
+ *  path, a full destination or no fuel, a package fails its
  *  check or has its verify measured, the orders change, a human hold starts
  *  or ends, a space event other than a planet cargo landing; otherwise
  *  times out. A plan_ended event carries the plan's step outcomes and
@@ -137,6 +147,10 @@ export async function waitForEvent(bridge: Bridge, input: NextEventInput, source
   // stamped T is after the read that returned since_tick T: it counts.
   const lossSeen = since !== undefined ? since - 1 : previous.last_loss_tick ?? -1;
   const newLosses = (state: EventState) => (luaArray(state.losses ?? []) as LossRow[]).filter((row) => row.tick > lossSeen);
+  // Trains that stopped (no path, full destination, no fuel) after since_tick,
+  // or (without it) after the call started; they ride along like losses.
+  const trainSeen = since !== undefined ? since - 1 : previous.last_train_event_tick ?? -1;
+  const newTrains = (state: EventState) => (luaArray(state.train_events ?? []) as TrainStop[]).filter((row) => row.tick > trainSeen);
   // Space events, watch firings and losses never get lost behind another
   // event: they ride along, since the caller's next since_tick is the
   // returned tick.
@@ -144,11 +158,13 @@ export async function waitForEvent(bridge: Bridge, input: NextEventInput, source
     const space = (SPACE_EVENTS as readonly string[]).includes(event) ? [] : newSpace(state);
     const fired = event === "watch_fired" ? [] : luaArray(state.watch_fired ?? []);
     const losses = event === "entities_lost" ? [] : newLosses(state);
+    const trains = event === "train_stopped" ? [] : newTrains(state);
     const idleSince = typeof state.idle_since_tick === "number" ? state.idle_since_tick : null;
     let open: number | null = null;
     try { open = sources.packagesOpen?.(state) ?? null; } catch { /* unreadable run files: unknown */ }
     return { event, ...details, ...(space.length > 0 ? { space_events: space } : {}),
-      ...(fired.length > 0 ? { watches: fired } : {}), ...(losses.length > 0 ? { losses } : {}), tick: state.tick,
+      ...(fired.length > 0 ? { watches: fired } : {}), ...(losses.length > 0 ? { losses } : {}),
+      ...(trains.length > 0 ? { train_events: trains } : {}), tick: state.tick,
       body: { active_plan_id: state.active_plan_id ?? null, queue_depth: state.queue_depth,
         fifo_empty: state.fifo_empty, human_hold: state.human_hold, packages_open: open,
         idle_since_tick: idleSince, idle_seconds: idleSince === null ? null : Math.max(0, Math.floor((state.tick - idleSince) / 60)),
@@ -185,6 +201,10 @@ export async function waitForEvent(bridge: Bridge, input: NextEventInput, source
     return rows.length > 0 ? done("watch_fired", state, { watches: rows }) : null;
   };
   const lost = (state: EventState) => done("entities_lost", state, { losses: newLosses(state) });
+  const trainStopped = (state: EventState) => {
+    const rows = newTrains(state);
+    return rows.length > 0 ? done("train_stopped", state, { train_events: rows }) : null;
+  };
   const researched = (state: EventState) => done("research_finished", state, { technology: state.last_research_finished!.technology,
     research_tick: state.last_research_finished!.tick, ...idleResearch(state) });
   // The problem tick counts machines on every surface: the body's surface's
@@ -235,6 +255,8 @@ export async function waitForEvent(bridge: Bridge, input: NextEventInput, source
     if ((previous.last_loss_tick ?? -1) >= since) return lost(previous);
     const space = spaceEvent(previous);
     if (space) return space;
+    const stopped = trainStopped(previous);
+    if (stopped) return stopped;
   }
   const failedEarlier = undelivered(previous);
   if (failedEarlier) return failedEarlier;
@@ -263,6 +285,10 @@ export async function waitForEvent(bridge: Bridge, input: NextEventInput, source
     if ((state.last_loss_tick ?? -1) > (previous.last_loss_tick ?? -1)) return lost(state);
     const space = spaceEvent(state);
     if (space) return space;
+    if ((state.last_train_event_tick ?? -1) > (previous.last_train_event_tick ?? -1)) {
+      const stopped = trainStopped(state);
+      if (stopped) return stopped;
+    }
     const failed = undelivered(state);
     if (failed) return failed;
     if (sources.ordersChanged()) return done("orders_changed", state);
@@ -372,6 +398,12 @@ function eventText(value: Record<string, unknown>, idleText: string): string {
         + (rows.length > 2 ? `; ${rows.length - 2} more in watches` : "");
     }
     case "entities_lost": return lossesText(Array.isArray(value.losses) ? value.losses as LossRow[] : []);
+    case "train_stopped": {
+      const rows = Array.isArray(value.train_events) ? value.train_events as TrainStop[] : [];
+      return `train stopped: ${rows.slice(0, 2).map((row) => `train ${row.train} ${row.event.replace("_", " ")}`
+        + (row.heading_for ? ` to ${row.heading_for}` : "") + ` at ${at(row.position)}`).join("; ") || "?"}`
+        + (rows.length > 2 ? `; ${rows.length - 2} more in train_events` : "");
+    }
     case "queue_empty": return typeof value.upkeep_off_since_tick === "number"
       ? `${idleText}; upkeep off since stop at tick ${value.upkeep_off_since_tick} until a plan finishes` : idleText;
     case "orders_changed": return "the strategist's orders changed";

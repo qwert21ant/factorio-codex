@@ -32,8 +32,12 @@ export const settingsGroups = {
   /** A rocket silo's automatic requests (the game's transitional requests). */
   silo: z.object({ auto_requests: z.boolean().optional() })
     .strict().refine((group) => Object.keys(group).length > 0, named).optional(),
+  /** A train stop: its station name, trains limit (null or false: none) and priority (0-255, default 50). */
+  station: z.object({ name: z.string().min(1).max(199).optional(), trains_limit: orNone(z.number().int().min(0).max(4294967294)).optional(),
+    priority: z.number().int().min(0).max(255).optional() })
+    .strict().refine((group) => Object.keys(group).length > 0, named).optional(),
 };
-const SETTINGS_MESSAGE = "settings name at least one of inserter, splitter, chest, collector or silo";
+const SETTINGS_MESSAGE = "settings name at least one of inserter, splitter, chest, collector, silo or station";
 export const settingsIssue = (value: Partial<Record<keyof typeof settingsGroups, unknown>>) =>
   Object.keys(settingsGroups).every((group) => value[group as keyof typeof settingsGroups] === undefined) ? SETTINGS_MESSAGE : null;
 export const entitySettings = z.object(settingsGroups).strict()
@@ -106,6 +110,16 @@ export const MAX_LAYOUT_TILES = 1_000;
 /** Relative layout the mod sites, checks, supplies, clears and builds
  *  (build_layout); mode ghosts or a platform places it as ghosts, and a
  *  platform layout may add foundation tiles. */
+/** One piece of a rail route: straight pieces (a count), straight pieces up
+ *  to a point on the line ahead, or a turn of curves (degrees a multiple of
+ *  22.5, default 90). */
+export const railSegment = z.union([
+  z.object({ straight: z.number().int().min(1).max(400) }).strict(),
+  z.object({ to: point }).strict(),
+  z.object({ turn: z.enum(["left", "right"]), degrees: z.number().positive().max(180).optional() }).strict(),
+]);
+/** A rail route from a start point heading one of 16 directions (0 north, 4 east). */
+export const railRouteFields = { start: point, direction, segments: z.array(railSegment).min(1).max(32) };
 export const layoutFields = {
   anchor: point.optional(),
   mode: z.enum(["hand", "ghosts"]).optional(),
@@ -120,6 +134,8 @@ export const layoutFields = {
     settings: entitySettings.optional() }).strict())).max(100),
   connections: z.array(z.object({ kind: z.enum(["belt", "pipe", "power"]), prototype: z.string().min(1),
     from: offset, to: offset, underground: z.union([z.string().min(1), z.literal(false)]).optional() }).strict()).max(32).optional(),
+  /** Rail routes from the anchor (start is an offset): their pieces join the layout's entities. */
+  rails: z.array(z.object({ start: offset, direction, segments: z.array(railSegment).min(1).max(32) }).strict()).min(1).max(8).optional(),
 };
 /** An area {left_top, right_bottom}, or center with radius (at most 64 x 64 tiles). */
 export const areaFields = {
@@ -195,6 +211,34 @@ export const platformRouteFields = { platform: platformSelector,
   stops: z.array(z.object({ location: itemName, wait: z.array(waitCondition).max(10).optional(),
     unloading: z.boolean().optional() }).strict()).min(1).max(10).optional(),
   go_to: z.number().int().min(1).optional(), paused: z.boolean().optional() };
+/** The wait conditions a train takes (2.0.77). */
+export const TRAIN_WAIT_TYPES = ["time", "inactivity", "full", "not_empty", "empty", "item_count", "fluid_count", "circuit",
+  "robots_inactive", "passenger_present", "passenger_not_present", "fuel_item_count_all", "fuel_item_count_any", "fuel_full",
+  "specific_destination_full", "specific_destination_not_full", "destination_full_or_no_path", "at_station", "not_at_station",
+  "damage_taken"] as const;
+const trainWait = z.object({ type: z.enum(TRAIN_WAIT_TYPES), compare_type: z.enum(["and", "or"]).optional(),
+  ticks: z.number().int().min(0).optional(), condition: z.record(z.string(), z.unknown()).optional(),
+  station: itemName.optional(), damage: z.number().int().min(0).optional() }).strict();
+const trainRecord = z.object({ station: itemName, wait: z.array(trainWait).max(10).optional(), temporary: z.boolean().optional() }).strict();
+/** A train's schedule, interrupts, group, mode and the record to head for;
+ *  the train by id or by the position of one of its cars. */
+export const trainScheduleFields = { train: z.number().int().min(1).optional(), x: z.number().optional(), y: z.number().optional(),
+  records: z.array(trainRecord).min(1).max(40).optional(),
+  interrupts: z.array(z.object({ name: itemName, conditions: z.array(trainWait).max(10).optional(),
+    targets: z.array(trainRecord).max(40).optional(), inside_interrupt: z.boolean().optional() }).strict()).max(16).optional(),
+  group: orNone(z.string().min(1).max(100)).optional(), mode: z.enum(["automatic", "manual"]).optional(),
+  go_to: z.number().int().min(1).optional() };
+export function trainScheduleIssue(value: { train?: number; x?: number; y?: number; records?: unknown; interrupts?: unknown;
+  group?: unknown; mode?: unknown; go_to?: number }): string | null {
+  const at = value.x !== undefined || value.y !== undefined;
+  if ((value.train === undefined) === !at) return "name the train by train (its id) or x and y (one of its cars), not both";
+  if (at && (value.x === undefined || value.y === undefined)) return "x and y go together";
+  if (value.records === undefined && value.interrupts === undefined && value.group === undefined && value.mode === undefined
+    && value.go_to === undefined) return "give records, interrupts, group, mode or go_to";
+  return null;
+}
+/** Couple (or with connect false, uncouple) a car to its neighbours. */
+export const coupleFields = { ...position, connect: z.boolean().optional(), side: z.enum(["front", "back", "both"]).optional() };
 /** The body goes to another surface: up by rocket to a platform, or down to a planet. */
 export const travelFields = { to: surfaceRef, via_silo: point.optional(), max_wait_minutes: z.number().int().min(1).max(240).optional() };
 export const equipFields = { armor: z.union([itemName, z.literal(false)]).optional(),
@@ -227,6 +271,8 @@ const planSteps = [
   z.object({ action: z.literal("copy_settings"), ...copySettingsFields }).strict(),
   z.object({ action: z.literal("configure_entity"), ...configureFields }).strict(),
   z.object({ action: z.literal("wire_poles"), ...wirePolesFields }).strict(),
+  z.object({ action: z.literal("train_schedule"), ...trainScheduleFields }).strict(),
+  z.object({ action: z.literal("couple_rolling_stock"), ...coupleFields }).strict(),
   z.object({ action: z.literal("flush_fluid"), ...position, fluid: itemName.optional() }).strict(),
   z.object({ action: z.literal("place_tiles"), ...tilesFields }).strict(),
   z.object({ action: z.literal("set_requests"), ...requestsFields }).strict(),
@@ -269,7 +315,9 @@ export function tilesIssue(value: { area?: unknown; positions?: unknown }): stri
  *  platform layout is ghosts from an anchor relative to the hub; tiles are
  *  platform foundation only. The mod checks the same rules. */
 export function layoutIssue(value: { anchor?: unknown; site?: unknown; mode?: string; platform?: unknown; entities: Array<{ insert?: unknown }>;
-  connections?: unknown[]; tiles?: unknown[]; tile_rects?: Array<{ from: { dx: number; dy: number }; to: { dx: number; dy: number } }> }): string | null {
+  connections?: unknown[]; rails?: unknown[]; tiles?: unknown[]; tile_rects?: Array<{ from: { dx: number; dy: number }; to: { dx: number; dy: number } }> }): string | null {
+  if (value.rails !== undefined && value.anchor === undefined) return "rails need an anchor: the rail grid fixes where track can go";
+  if (value.rails !== undefined && value.platform !== undefined) return "rails are for planets: a platform has no track";
   if ((value.anchor === undefined) === (value.site === undefined)) return "give exactly one of anchor or site";
   const tiles = (value.tiles?.length ?? 0) + (value.tile_rects ?? []).reduce((total, rect) =>
     total + (Math.abs(rect.to.dx - rect.from.dx) + 1) * (Math.abs(rect.to.dy - rect.from.dy) + 1), 0);
@@ -280,8 +328,8 @@ export function layoutIssue(value: { anchor?: unknown; site?: unknown; mode?: st
     if (value.site !== undefined) return "a platform layout takes an anchor relative to the hub, not a site";
     if (tiles > MAX_LAYOUT_TILES) return `tiles and tile_rects name more than ${MAX_LAYOUT_TILES} tiles`;
   }
-  if (value.entities.length === 0 && !(value.anchor !== undefined && ((value.connections?.length ?? 0) > 0 || tiles > 0)))
-    return "a layout needs entities, or connections (or platform tiles) from an anchor";
+  if (value.entities.length === 0 && !(value.anchor !== undefined && ((value.connections?.length ?? 0) > 0 || (value.rails?.length ?? 0) > 0 || tiles > 0)))
+    return "a layout needs entities, or connections, rails (or platform tiles) from an anchor";
   if ((value.mode === "ghosts" || value.platform !== undefined) && value.entities.some((entity) => entity.insert !== undefined))
     return "insert is for hand builds: ghosts take no starting items";
   return null;
@@ -337,6 +385,7 @@ export function stepIssue(step: PackageStep): string | null {
     case "set_requests": return requestsIssue(step);
     case "equip": return equipIssue(step);
     case "set_platform_route": return routeIssue(step);
+    case "train_schedule": return trainScheduleIssue(step);
     default: return null;
   }
 }

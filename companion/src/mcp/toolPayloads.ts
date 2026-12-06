@@ -603,3 +603,41 @@ export function normalizePowerHistory(value: any): any {
   if (!value || typeof value !== "object") return value;
   return { ...value, networks: luaArray(value.networks ?? []) };
 }
+
+/** rail_route: routes, their pieces and segments as arrays. */
+export function normalizeRailRoute(value: any): any {
+  if (!value || typeof value !== "object") return value;
+  return { ...value, routes: luaArray(value.routes ?? []).map((route: any) => ({ ...route,
+    pieces: luaArray(route?.pieces ?? []), segments: luaArray(route?.segments ?? []) })) };
+}
+
+/** One train_status row: cars and schedule records as arrays, cargo, fuel and fluid as objects. */
+function trainRow(train: any): any {
+  if (!train || typeof train !== "object") return train;
+  const schedule = train.schedule && typeof train.schedule === "object" ? { ...train.schedule,
+    records: luaArray(train.schedule.records ?? []).map((record: any) => record?.wait === undefined ? record
+      : { ...record, wait: luaArray(record.wait) }),
+    ...(train.schedule.interrupt_list === undefined ? {} : { interrupt_list: luaArray(train.schedule.interrupt_list) }) } : undefined;
+  return { ...train, cars: luaArray(train.cars ?? []).map((car: any) => ({ ...car,
+    ...(car?.cargo === undefined ? {} : { cargo: luaObject(car.cargo) }),
+    ...(car?.fuel === undefined ? {} : { fuel: luaObject(car.fuel) }),
+    ...(car?.fluid === undefined ? {} : { fluid: luaObject(car.fluid) }) })),
+    ...(schedule === undefined ? {} : { schedule }) };
+}
+
+/** train_status: trains as an array of rows. */
+export function normalizeTrainStatus(value: any): any {
+  if (!value || typeof value !== "object") return value;
+  return { ...value, trains: luaArray(value.trains ?? []).map(trainRow),
+    ...(value.not_found === undefined ? {} : { not_found: luaArray(value.not_found) }) };
+}
+
+/** train_history: rows and laps as arrays, cargo as objects. */
+export function normalizeTrainHistory(value: any): any {
+  if (!value || typeof value !== "object") return value;
+  return { ...value, rows: luaArray(value.rows ?? []).map((row: any) => row?.cargo === undefined ? row
+    : { ...row, cargo: luaObject(row.cargo) }), laps: luaArray(value.laps ?? []) };
+}
+
+/** A plan step's train row (set_train_schedule's outcome). */
+export const normalizeTrainRow = trainRow;

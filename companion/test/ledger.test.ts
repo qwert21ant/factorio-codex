@@ -401,7 +401,7 @@ describe("build packages the bridge queues", () => {
       { action: "extract_items", x: 1.5, y: 1.5, inventory: "burnt_result" }];
     expect(reduceLedger(ledger(), withPackages([{ ...drillPair(), steps }])).result).toMatchObject({ status: "applied", revision: 1 });
     const cases: Array<[unknown[], string]> = [
-      [[{ action: "configure_entity", x: 0, y: 0 }], "at least one of inserter, splitter, chest, collector or silo"],
+      [[{ action: "configure_entity", x: 0, y: 0 }], "at least one of inserter, splitter, chest, collector, silo or station"],
       [[{ action: "place_tiles", item: "landfill" }], "exactly one of area"],
       [[{ action: "set_requests", target: { x: 0, y: 0 } }], "requests, remove, request_from_buffers, trash, trash_unrequested or mode set"],
       [[{ action: "equip" }], "armor, put or take"],
