@@ -14,6 +14,8 @@ local errors = require("scripts.errors")
 local fluid_connections = require("scripts.fluid_connections")
 local inventory_roles = require("scripts.inventory_roles")
 local entity_settings = require("scripts.entity_settings")
+local trains = require("scripts.trains")
+local rails = require("scripts.rails")
 local jobs = require("scripts.jobs")
 local rocket = require("scripts.actions.rocket")
 local requests = require("scripts.requests")
@@ -165,6 +167,65 @@ local function locate(pos, c)
       SEARCH_RADIUS, target.x, target.y))
   end
   return entity
+end
+
+-- What a train-network entity's window or tooltip shows, as fields of its
+-- inspect row: station {name, trains_limit, priority, trains_count (trains
+-- heading there or standing), stopped_train, serves (the heading of the
+-- trains it serves), rail}; signal {state, chain_state?, governs (the
+-- heading of the trains it governs), rails}; rail {ends, segment_length,
+-- block_trains}; car {facing, index, front, back (neighbour cars)} with
+-- train (trains.train_row). nil for anything else.
+local SIGNAL_STATES
+local function signal_state_name(value)
+  if not SIGNAL_STATES then
+    SIGNAL_STATES = {}
+    for name, v in pairs(defines.signal_state or {}) do SIGNAL_STATES[v] = name end
+    for name, v in pairs(defines.chain_signal_state or {}) do SIGNAL_STATES["chain" .. v] = name end
+  end
+  return SIGNAL_STATES[value] or value
+end
+local function at(p) return p and { x = round2(p.x), y = round2(p.y) } or nil end
+function M.train_block(e)
+  local kind = e.type
+  if kind == "train-stop" then
+    local current = entity_settings.current(e).station or {}
+    local stopped = e.get_stopped_train()
+    local rail = e.connected_rail
+    return { station = { name = current.name, trains_limit = current.trains_limit, priority = current.priority,
+      trains_count = e.trains_count, stopped_train = stopped and stopped.id or nil, serves = e.direction,
+      rail = rail and { name = rail.name, position = at(rail.position), direction = rail.direction } or false } }
+  end
+  if rails.is_signal(kind) then
+    local out = { state = signal_state_name(e.signal_state), governs = (e.direction + 8) % 16, rails = {} }
+    if kind == "rail-chain-signal" then
+      local ok, chain = pcall(function() return e.chain_signal_state end)
+      if ok and chain then out.chain_state = SIGNAL_STATES and SIGNAL_STATES["chain" .. chain] or chain end
+    end
+    for _, rail in ipairs(e.get_connected_rails() or {}) do
+      out.rails[#out.rails + 1] = { name = rail.name, position = at(rail.position), direction = rail.direction }
+    end
+    if #out.rails == 0 then out.rails = false end
+    return { signal = out }
+  end
+  if rails.is_rail(kind) then
+    local out = { ends = rails.live_ends(e) }
+    local ok_len, length = pcall(function() return e.get_rail_segment_length() end)
+    if ok_len then out.segment_length = length end
+    local ok_block, list = pcall(function() return e.trains_in_block end)
+    if ok_block then out.block_trains = list end
+    return { rail = out }
+  end
+  if rails.is_rolling_stock(kind) then
+    local train = e.train
+    local car = { facing = math.floor(e.orientation * 16 + 0.5) % 16 }
+    for i, other in ipairs(train and train.carriages or {}) do if other == e then car.index = i end end
+    for _, side in ipairs({ "front", "back" }) do
+      local ok_n, other = pcall(function() return e.get_connected_rolling_stock(defines.rail_direction[side]) end)
+      if ok_n and other then car[side] = { name = other.name, position = at(other.position) } end
+    end
+    return { car = car, train = train and trains.train_row(train, false) or nil }
+  end
 end
 
 local function inspect_one(position, c)
@@ -324,6 +385,12 @@ local function inspect_one(position, c)
     out.landing_pad = { inventory = stock, requests = requests.read(e) }
   end
 
+  -- The train network: a stop, a signal, a rail piece or a car.
+  local ok_train, block = pcall(M.train_block, e)
+  if ok_train and block then
+    for key, value in pairs(block) do out[key] = value end
+  end
+
   -- A splitter's priorities and filter, defaults included (settings shows
   -- only what differs from the defaults).
   if SPLITTER_TYPES[e.type] then
@@ -461,6 +528,14 @@ local function area_row(e)
   elseif e.type == "underground-belt" then
     local ok, end_type = pcall(function() return e.belt_to_ground_type end)
     if ok then row.belt_to_ground_type = end_type end
+  elseif e.type == "train-stop" then
+    local ok, name = pcall(function() return e.backer_name end)
+    if ok then row.station = name end
+  elseif rails.is_rolling_stock(e.type) then
+    local ok, id = pcall(function() return e.train.id end)
+    if ok then row.train = id end
+    local ok_o, o = pcall(function() return e.orientation end)
+    if ok_o then row.facing = math.floor(o * 16 + 0.5) % 16 end
   elseif SPLITTER_TYPES[e.type] then
     -- Only what differs from the defaults (none, none, no filter).
     local ok, current = pcall(entity_settings.current, e)

@@ -36,6 +36,7 @@ local placement_geometry = require("scripts.placement_geometry")
 local surfaces = require("scripts.surfaces")
 local build = require("scripts.actions.build")
 local build_layout = require("scripts.actions.build_layout")
+local rails = require("scripts.rails")
 local supply = require("scripts.actions.supply")
 local craft = require("scripts.actions.craft")
 local platforms = require("scripts.platforms")
@@ -167,7 +168,16 @@ local function validate_place(step, label)
   check_platform(step, label, { ghosts = true }, "ghosts")
 end
 
-local function anchor_of(position)
+-- The whole-tile anchor nearest position; an even one when the layout holds
+-- rails or train stops, so their pieces keep the rail grid's parity (a
+-- capture's origin is even too).
+local function anchor_of(position, layout)
+  for _, e in ipairs(layout and layout.entities or {}) do
+    local _, proto = rails.resolve(e.name)
+    if proto and (rails.is_rail(proto) or rails.is_train_stop(proto)) then
+      return { x = 2 * math.floor(position.x / 2 + 0.5), y = 2 * math.floor(position.y / 2 + 0.5) }
+    end
+  end
   return { x = math.floor(position.x + 0.5), y = math.floor(position.y + 0.5) }
 end
 
@@ -213,9 +223,9 @@ function Place.start(task)
     return
   end
   task.mode = task.mode or "hand"
-  task._anchor = anchor_of(task.position)
   if task.mode == "hand" then
     local layout = placed_layout(task, label)
+    task._anchor = anchor_of(task.position, layout)
     -- Pole copper wires the poles' own connection remakes (blueprints.hand_layout).
     task._wires_ignored = layout.wires_ignored
     local nested = { id = task.id, anchor = task._anchor, entities = layout.entities, connections = {} }
@@ -223,9 +233,9 @@ function Place.start(task)
     build_layout.layout_action.runner.start(nested)
     task._layout = nested
   else
+    task._anchor = anchor_of(task.position, blueprints.layout(task.name, task.flip, label))
     -- Ghosts go only on charted land.
     blueprints.area(c, { center = task._anchor, radius = 0.5 }, label)
-    blueprints.layout(task.name, task.flip, label)
   end
 end
 
@@ -416,7 +426,7 @@ M.place_check_job = {
         anchor = anchor, layout_check = build_layout.layout_check_job.start(nested) }
     end
     local layout = placed_layout(params, label)
-    local anchor = anchor_of(params.position)
+    local anchor = anchor_of(params.position, layout)
     -- reserved: earlier package steps' placements, standing for this dry
     -- run (build_layout's); list_placed: the answer lists placed, as
     -- build_layout's does, for the package check's later steps.
@@ -532,7 +542,7 @@ end
 -- Items of this ghost's item still needed by the remaining ghosts.
 local function ghost_need(task, item)
   local n = 1
-  for _, entry in ipairs(task._list) do if entry.item == item then n = n + 1 end end
+  for _, entry in ipairs(task._list) do if entry.item == item then n = n + (entry.count or 1) end end
   return n
 end
 
@@ -567,6 +577,8 @@ function Ghosts.tick(task)
     local proto = ghost.ghost_prototype
     local _, _, item = placeable(proto.name)
     entry.proto, entry.item, entry.position, entry.direction = proto, item, ghost.position, ghost.direction
+    -- A curved rail takes three rails.
+    entry.count = select(2, rails.placing(proto)) or 1
     for _, other in ipairs(task._list) do
       if other.item == nil and other.entity.valid then
         local _, _, other_item = placeable(other.entity.ghost_name)
@@ -625,8 +637,9 @@ function Ghosts.tick(task)
   local cleared = build.clear_footprint(task, c, entry.proto, entry.position, entry.direction)
   if cleared == nil then return nil end
   if cleared ~= "ok" then return skip(cleared.detail, cleared.outcome and cleared.outcome.code) end
-  if craft.awaits(c, entry.item, 1) then return nil end
-  if placement_geometry.overlaps_character(c, entry.proto, entry.position, entry.direction) then
+  local need = entry.count or 1
+  if craft.awaits(c, entry.item, need) then return nil end
+  if placement_geometry.overlaps_character(c, entry.proto, entry.position, entry.direction) and not rails.is_rail(entry.proto) then
     if entry.exited then return skip("CODEX_BODY_OVERLAP: I stand in its footprint") end
     entry.exited = true
     local exit = build.footprint_exit(c, entry.proto, entry.position, entry.direction)
@@ -635,14 +648,17 @@ function Ghosts.tick(task)
     end
     return skip("CODEX_BODY_OVERLAP: I stand in its footprint and found no tile beside it")
   end
-  if c.get_item_count(entry.item) == 0 then return skip("I have no " .. entry.item) end
+  if c.get_item_count(entry.item) < need then
+    return skip(need > 1 and string.format("a %s takes %d %s and I carry %d", entry.proto.name, need, entry.item,
+      c.get_item_count(entry.item)) or ("I have no " .. entry.item))
+  end
   local had_requests = false
   pcall(function() had_requests = #ghost.item_requests > 0 end)
   local ok, collided, built, proxy = pcall(ghost.revive, { raise_revive = true })
   if not ok or not built then
     return skip(ok and "something stands in its footprint" or plain(collided))
   end
-  c.remove_item({ name = entry.item, count = 1 })
+  c.remove_item({ name = entry.item, count = need })
   pcall(registry.add, built)
   -- Items lying in the footprint are the body's now.
   for _, stack in ipairs(type(collided) == "table" and collided or {}) do

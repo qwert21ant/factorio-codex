@@ -4,6 +4,7 @@
 -- go into the inventory with it, after a check that they all fit. The body's
 -- own corpse (a character-corpse of the Codex player) is an own entity too:
 -- mining it (target_kind "owned") takes back what the body carried.
+local rails = require("scripts.rails")
 local companion = require("scripts.companion")
 local approach = require("scripts.actions.approach")
 local walk = require("scripts.actions.walk")
@@ -250,13 +251,24 @@ function M.start(task)
   local natural, owned
   local rec_ok, rec = pcall(companion.record)
   local codex_index = rec_ok and rec and rec.player_index or nil
+  -- Rolling stock stands on its rails: the game selects (and a player
+  -- mines) the car, so a rail under a car or the name the caller expects
+  -- never makes the coordinate ambiguous.
+  local function shadowed(e)
+    if task.expected_name and e.name ~= task.expected_name then
+      for _, other in ipairs(candidates) do if other.valid and other.name == task.expected_name then return true end end
+    end
+    if not rails.is_rail(e.type) then return false end
+    for _, other in ipairs(candidates) do if other.valid and rails.is_rolling_stock(other.type) then return true end end
+    return false
+  end
   for _, e in ipairs(candidates) do
     local own_corpse = e.type == "character-corpse" and codex_index ~= nil
       and e.character_corpse_player_index == codex_index
     local is_owned = own_corpse
       or e.force == c.force and e.type ~= "character" and e.type ~= "character-corpse" and not NATURAL_MINABLE_TYPES[e.type]
     local mineable = e.prototype and e.prototype.mineable_properties
-    if e.valid and (NATURAL_MINABLE_TYPES[e.type] or is_owned)
+    if e.valid and (NATURAL_MINABLE_TYPES[e.type] or is_owned) and not (is_owned and shadowed(e))
       and mineable and mineable.minable and occupies(e, target) then
       if is_owned then
         if owned then error("more than one minable entity of the same priority occupies that coordinate; observe again and choose an unambiguous point") end

@@ -1,4 +1,5 @@
 -- Shared collision geometry for every placement surface and path-start check.
+local rails = require("scripts.rails")
 local M = {}
 
 local function xy(value)
@@ -8,7 +9,25 @@ local function xy(value)
   return { x = x, y = y }
 end
 
+-- A rail piece's prototype box is a placeholder (the engine builds its
+-- collision from the track's shape): its footprint is the box around its
+-- two ends and centre, one tile out to each side.
+local function rail_footprint(proto, position, direction)
+  local ends = rails.ends(proto, position, direction)
+  if not ends then return nil end
+  local x1, y1, x2, y2 = position.x, position.y, position.x, position.y
+  for _, e in ipairs(ends) do
+    x1, y1 = math.min(x1, e.position.x), math.min(y1, e.position.y)
+    x2, y2 = math.max(x2, e.position.x), math.max(y2, e.position.y)
+  end
+  return { left_top = { x = x1 - 1, y = y1 - 1 }, right_bottom = { x = x2 + 1, y = y2 + 1 } }
+end
+
 function M.footprint(proto, position, direction)
+  if rails.kind(proto) then
+    local area = rail_footprint(proto, position, direction)
+    if area then return area end
+  end
   local box = proto and proto.collision_box
   local lt = box and xy(box.left_top) or { x = -0.1, y = -0.1 }
   local rb = box and xy(box.right_bottom) or { x = 0.1, y = 0.1 }
@@ -200,7 +219,8 @@ end
 
 function M.can_place(c, proto, position, direction)
   local area = M.footprint(proto, position, direction)
-  if M.overlaps(area, M.character_box(c)) then return false, "CODEX_BODY_OVERLAP", area, 0 end
+  -- The body walks over rails: a rail never collides with it.
+  if not rails.kind(proto) and M.overlaps(area, M.character_box(c)) then return false, "CODEX_BODY_OVERLAP", area, 0 end
   local params = {
     name = proto.name, position = position, direction = direction or 0, force = c.force,
     build_check_type = defines.build_check_type.manual,

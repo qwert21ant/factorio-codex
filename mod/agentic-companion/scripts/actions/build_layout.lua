@@ -58,6 +58,7 @@ local placement_geometry = require("scripts.placement_geometry")
 local output_target = require("scripts.output_target")
 local connect_entities = require("scripts.connect_entities")
 local belt_joins = require("scripts.belt_joins")
+local rails = require("scripts.rails")
 local fluid_connections = require("scripts.fluid_connections")
 local build_plan = require("scripts.actions.build_plan")
 local build = require("scripts.actions.build")
@@ -79,13 +80,18 @@ end
 local M = {}
 
 local MAX_ENTITIES, MAX_CONNECTIONS, MAX_ROUTE, MAX_STEPS = 100, 32, connect_entities.MAX_LENGTH, 200
+-- Rail routes a layout lays (rails.route), and their pieces in all.
+local MAX_RAIL_ROUTES, MAX_RAIL_PIECES = 8, rails.MAX_ROUTE_PIECES
 local SITE_RADIUS = 24        -- anchors tried around site.near
 local SEARCH_RADIUS = 32      -- resource and liquid read around site.near
 local MAX_CANDIDATES = 600
 local ROUTE_TYPES = { belt = "transport-belt", pipe = "pipe", power = "electric-pole" }
 local NATURAL = { tree = true, ["simple-entity"] = true }
 -- Build order: recipients (rank 1) before what feeds them, poles last.
-local RANK = { inserter = 2, ["mining-drill"] = 2, ["electric-pole"] = 3 }
+local RANK = { inserter = 2, ["mining-drill"] = 2, ["electric-pole"] = 3,
+  -- Stops, signals and rolling stock stand on or beside rails: after them.
+  ["train-stop"] = 2, ["rail-signal"] = 2, ["rail-chain-signal"] = 2,
+  locomotive = 2, ["cargo-wagon"] = 2, ["fluid-wagon"] = 2, ["artillery-wagon"] = 2 }
 -- Platform foundation a layout adds: entries in tiles, and tiles in all.
 local MAX_TILE_ENTRIES, MAX_TILES = 400, 1000
 local MAX_TILE_ROWS = 16      -- tile failures listed in a result
@@ -102,14 +108,8 @@ end
 -- The item that places an entity name (the item itself, or the entity's
 -- first placing item) and its entity prototype.
 local function placeable(name)
-  local item = prototypes.item[name]
-  if item and item.place_result then return name, item.place_result end
-  local entity = prototypes.entity[name]
-  local ok, items = pcall(function() return entity and entity.items_to_place_this end)
-  local first = ok and type(items) == "table" and items[1] or nil
-  local item_name = type(first) == "string" and first or type(first) == "table" and first.name or nil
-  item = item_name and prototypes.item[item_name]
-  if item and item.place_result then return item_name, item.place_result end
+  local item_name, proto = rails.resolve(name)
+  if item_name then return item_name, proto end
   return nil
 end
 
@@ -196,12 +196,26 @@ local function validate_layout(params, label)
     error(label .. " tiles and tile_rects are platform foundation (with platform); on a planet place_tiles lays tiles", 0)
   end
   local ghosts = mode == "ghosts" or platform ~= nil
+  local rail_routes = params.rails
+  if rail_routes ~= nil then
+    if type(rail_routes) ~= "table" or #rail_routes > MAX_RAIL_ROUTES then
+      error(string.format("%s rails must be at most %d routes", label, MAX_RAIL_ROUTES), 0)
+    end
+    if params.anchor == nil then error(label .. " rails need an anchor: the rail grid fixes where track can go", 0) end
+    if platform ~= nil then error(label .. " rails are for planets: a platform has no track", 0) end
+    for j, r in ipairs(rail_routes) do
+      if type(r) ~= "table" or not point(r.start, "dx", "dy") then
+        error(string.format("%s rails[%d] must be {start: {dx, dy}, direction, segments}", label, j - 1), 0)
+      end
+    end
+  end
   -- A route-only layout (no entities, connections from an anchor) joins
   -- what already stands; a platform layout may lay foundation only.
   local route_only = type(entities) == "table" and #entities == 0 and params.anchor ~= nil
-    and (type(params.connections) == "table" and #params.connections > 0 or tile_count > 0)
+    and (type(params.connections) == "table" and #params.connections > 0 or tile_count > 0
+      or type(rail_routes) == "table" and #rail_routes > 0)
   if type(entities) ~= "table" or (#entities < 1 and not route_only) or #entities > MAX_ENTITIES then
-    error(string.format("%s entities must be 1-%d placements (none only for connections or tiles from an anchor)", label,
+    error(string.format("%s entities must be 1-%d placements (none only for connections, rails or tiles from an anchor)", label,
       MAX_ENTITIES), 0)
   end
   for i, e in ipairs(entities) do
@@ -250,6 +264,8 @@ local function validate_layout(params, label)
   end
   if (params.anchor == nil) == (params.site == nil) then error(label .. " takes exactly one of anchor or site", 0) end
   if params.anchor ~= nil and not point(params.anchor, "x", "y") then error(label .. " anchor must be {x, y}", 0) end
+  -- A route that cannot be laid fails here, before anything is queued.
+  if rail_routes ~= nil and #rail_routes > 0 then M.with_rails(params) end
   local site = params.site
   if site ~= nil then
     if type(site) ~= "table" or not point(site.near, "x", "y") then error(label .. " site needs near = {x, y}", 0) end
@@ -521,6 +537,33 @@ local function ground(ctx, proto, pos, direction, adopt, end_type)
   local c = ctx.c
   local area = placement_geometry.footprint(proto, pos, direction)
   local ok, reason, clears, note
+  -- A stop, signal or car whose track the layout lays itself cannot pass
+  -- the game's check before that track stands: here it needs charted, free
+  -- ground (own non-rail entities block it), and the game checks it when it
+  -- is placed, after the rails (AFTER_RAILS).
+  local after_rails = ctx.planned_rails and not ctx.ghosts
+    and (rails.is_train_stop(proto) or rails.is_signal(proto) or rails.is_rolling_stock(proto))
+  if after_rails then
+    if not charted(ctx, placement_geometry.placement_area(proto, pos, direction)) then
+      ok, reason = false, "the footprint is not charted"
+    else
+      local found_ok, found = pcall(c.surface.find_entities_filtered, { area = area, limit = 16 })
+      local blocker
+      for _, e in ipairs(found_ok and found or {}) do
+        if e.valid and e ~= c and not placement_geometry.NON_BLOCKING_TYPES[e.type] and not NATURAL[e.type]
+          and not rails.is_rail(e.type) then blocker = blocker or e end
+        if e.valid and NATURAL[e.type] then clears = true end
+      end
+      if blocker then
+        ok, reason = false, string.format("blocked by %s at (%s, %s)", blocker.name,
+          placement_geometry.exact(blocker.position.x), placement_geometry.exact(blocker.position.y))
+      else
+        ok, note = true, "AFTER_RAILS"
+      end
+    end
+    ctx.cache[key] = { ok, reason, clears, note }
+    return ok, reason, clears, note
+  end
   if ctx.ghosts then
     ok, reason, note = ghost_ground(ctx, proto, pos, direction)
   elseif not charted(ctx, placement_geometry.placement_area(proto, pos, direction)) then
@@ -572,7 +615,9 @@ local function ground(ctx, proto, pos, direction, adopt, end_type)
         end
       else
         ok = false
-        reason = proto.type == "mining-drill" and placement_geometry.no_resource_reason(proto)
+        reason = rails.is_rolling_stock(proto) and ("a " .. proto.name .. " stands only on track that stands "
+          .. "already: build the rails first, then place it")
+          or proto.type == "mining-drill" and placement_geometry.no_resource_reason(proto)
           or proto.type == "offshore-pump" and "it needs a land tile with water behind it"
           or "the ground there is water or otherwise unbuildable"
       end
@@ -588,6 +633,11 @@ local function place(variant, anchor)
   for i, e in ipairs(variant.entities) do
     local w, h = tiles_of(e.proto, e.direction)
     local position = { x = snapped(anchor.x + e.dx, w), y = snapped(anchor.y + e.dy, h) }
+    -- Rails, stops and rolling stock stand where layout_request put them on
+    -- the rail grid (or the track): no tile snapping.
+    if rails.is_rail(e.proto) or rails.is_train_stop(e.proto) or rails.is_rolling_stock(e.proto) then
+      position = { x = anchor.x + e.dx, y = anchor.y + e.dy }
+    end
     out[i] = { entity = e, position = position, area = placement_geometry.footprint(e.proto, position, e.direction) }
   end
   return out
@@ -620,7 +670,11 @@ local function overlaps(placements)
       end
     end
     for i in pairs(near) do
-      if placement_geometry.overlaps(placements[i].area, p.area) then pairs_found[#pairs_found + 1] = { i, j } end
+      -- Rails cross and join, and rolling stock stands on them: the game's
+      -- own check decides those.
+      local a, b = placements[i].entity.proto, p.entity.proto
+      local track = (rails.is_rail(a) and rails.is_train_entity(b)) or (rails.is_rail(b) and rails.is_train_entity(a))
+      if not track and placement_geometry.overlaps(placements[i].area, p.area) then pairs_found[#pairs_found + 1] = { i, j } end
     end
   end
   table.sort(pairs_found, function(a, b)
@@ -803,6 +857,10 @@ local function check(ctx, variant, anchor, all)
     for i, failure in ipairs(variant.self_overlap) do result.failed[i] = failure end
     result.hard = true
     return result
+  end
+  if ctx.planned_rails == nil then
+    ctx.planned_rails = false
+    for _, e in ipairs(variant.entities) do if rails.is_rail(e.proto) then ctx.planned_rails = true end end
   end
   for _, i in ipairs(variant.order) do
     local r = variant.rel[i]
@@ -1364,7 +1422,14 @@ local function plan_steps(result)
     local e = p.entity
     local list = ranked[RANK[e.proto.type] or 1]
     local note = result.notes and result.notes[i]
-    list[#list + 1] = { item = e.item, position = p.position, direction = e.direction, recipe = e.recipe,
+    -- A rail piece is its item (rail) with its own entity and the items one
+    -- placement takes (a curve: 3): the item places another piece.
+    local count = select(2, rails.placing(e.proto)) or 1
+    list[#list + 1] = { item = e.item, position = p.position,
+      _entity_name = e.proto.name ~= (prototypes.item[e.item] and prototypes.item[e.item].place_result
+        and prototypes.item[e.item].place_result.name) and e.proto.name or nil,
+      _count = count > 1 and count or nil,
+      direction = e.direction, recipe = e.recipe,
       insert = e.insert, settings = e.settings, mirror = e.mirror,
       belt_to_ground_type = e.proto.type == "underground-belt" and belt_end(e) or nil,
       _adopt = note and note.note == "ADOPT" or nil, -- standing already: not in the bill
@@ -1384,9 +1449,9 @@ end
 
 local function placed_row(step)
   local built = step._placed_entity
-  local row = { name = step.item, x = step.position.x, y = step.position.y, direction = step.direction }
+  local row = { name = step._entity_name or step.item, x = step.position.x, y = step.position.y, direction = step.direction }
   if built and built.valid then
-    row.x, row.y, row.direction = built.position.x, built.position.y, built.direction
+    row.name, row.x, row.y, row.direction = built.name, built.position.x, built.position.y, built.direction
     row.underground = build.underground_pairing(built)
     if row.underground then row.belt_to_ground_type = row.underground.belt_to_ground_type end
   end
@@ -1403,8 +1468,9 @@ local function materials(c, steps)
     counts[name] = (counts[name] or 0) + n
   end
   for _, step in ipairs(steps) do
-    if not step._adopt then add(step.item, 1) end
-    for name, n in pairs(step.insert or {}) do add(name, n) end
+    -- A curved rail takes three rails.
+    if not step._adopt then add(step.item, step._count or 1) end
+    for name, k in pairs(step.insert or {}) do add(name, k) end
   end
   table.sort(names)
   local wants = {}
@@ -1424,9 +1490,9 @@ local function ghost_key(name, position) return string.format("%s|%.2f|%.2f", na
 -- foundation or a tile before it.
 local function ghost_plan(result)
   local plan = { entities = {}, corners = {}, tiles = {}, expected = {}, items = {}, order = {}, placed = {} }
-  local function take(item)
+  local function take(item, n)
     if not plan.items[item] then plan.order[#plan.order + 1] = item end
-    plan.items[item] = (plan.items[item] or 0) + 1
+    plan.items[item] = (plan.items[item] or 0) + (n or 1)
   end
   local function add(name, item, proto, position, direction, extra)
     local row = { name = name, position = { x = position.x, y = position.y } }
@@ -1435,8 +1501,8 @@ local function ghost_plan(result)
     plan.entities[#plan.entities + 1] = row
     plan.corners[#plan.entities] = placement_geometry.footprint(proto, position, direction).left_top
     plan.expected[ghost_key(name, position)] = true
-    plan.placed[#plan.placed + 1] = { name = item, x = position.x, y = position.y, direction = direction }
-    take(item)
+    plan.placed[#plan.placed + 1] = { name = rails.is_rail(proto) and name or item, x = position.x, y = position.y, direction = direction }
+    take(item, select(2, rails.placing(proto)) or 1)
   end
   for i, p in ipairs(result.placements or {}) do
     if not (result.notes and result.notes[i] and result.notes[i].note == "ALREADY") then
@@ -2720,9 +2786,52 @@ local function expand_tiles(params, anchor)
   return list
 end
 
+-- The layout's entities with its rail routes laid out (rails.route) as
+-- pieces after them, and rail-grid entities moved onto the grid, relative
+-- to the anchor. Returns the entities and one row a route: {route, start,
+-- direction, first_index, pieces, rails (items), end}; indexes are 0-based
+-- into the entities a result's failures name.
+local function with_rails(params)
+  local entities = params.entities or {}
+  local anchor = params.anchor
+  if not anchor then return entities, nil end
+  local out, rows, pieces = {}, nil, 0
+  for i, e in ipairs(entities) do
+    local _, proto = placeable(e.name)
+    local snapped_at = proto and rails.snap(proto, { x = anchor.x + e.dx, y = anchor.y + e.dy }, e.direction or 0)
+    if snapped_at and (snapped_at.x ~= anchor.x + e.dx or snapped_at.y ~= anchor.y + e.dy) then
+      local copy = {}
+      for k, v in pairs(e) do copy[k] = v end
+      copy.dx, copy.dy = snapped_at.x - anchor.x, snapped_at.y - anchor.y
+      out[i] = copy
+    else
+      out[i] = e
+    end
+  end
+  for j, r in ipairs(params.rails or {}) do
+    local route, why = rails.route({ x = anchor.x + r.start.dx, y = anchor.y + r.start.dy }, r.direction, r.segments)
+    if not route then error(string.format("RAIL_ROUTE: rails[%d]: %s", j - 1, why), 0) end
+    pieces = pieces + #route.pieces
+    if pieces > MAX_RAIL_PIECES then
+      error(string.format("RAIL_ROUTE: the rails of one layout are at most %d pieces; split the track", MAX_RAIL_PIECES), 0)
+    end
+    rows = rows or {}
+    rows[j] = { route = j - 1, start = route.start, direction = route.heading, first_index = #out, pieces = #route.pieces,
+      rails = route.rails, ["end"] = route["end"] }
+    for _, piece in ipairs(route.pieces) do
+      out[#out + 1] = { name = piece.name, dx = piece.position.x - anchor.x, dy = piece.position.y - anchor.y,
+        direction = piece.direction }
+    end
+  end
+  return out, rows
+end
+
+M.with_rails = with_rails
+
 local function layout_request(c, params)
+  local entities, rail_rows = with_rails(params)
   local request = { anchor = params.anchor, site = params.site,
-    layouts = { { entities = params.entities, connections = params.connections or {} } },
+    layouts = { { entities = entities, connections = params.connections or {} } },
     ghosts = params.mode == "ghosts" or params.platform ~= nil or nil }
   if params.platform ~= nil then
     local space = platform_space(c, params.platform)
@@ -2731,7 +2840,8 @@ local function layout_request(c, params)
     request.anchor = { x = at.x + params.anchor.x, y = at.y + params.anchor.y }
     request.tiles = expand_tiles(params, request.anchor)
   end
-  return request
+  -- The dry run reports each rail route (extra fields of its answer).
+  return request, rail_rows and { rails = rail_rows } or nil
 end
 
 -- Entities the game would build facing another way than the layout asks
@@ -2780,7 +2890,7 @@ local function unobtainable(c, steps)
     counts[name] = (counts[name] or 0) + n
   end
   for _, step in ipairs(steps) do
-    if not step._adopt then add(step.item, 1) end
+    if not step._adopt then add(step.item, step._count or 1) end
     for name, n in pairs(step.insert or {}) do add(name, n) end
   end
   table.sort(names)
@@ -3061,7 +3171,7 @@ M.layout_action = {
   runner = Runner,
   make_task = function(step)
     return { anchor = step.anchor, site = step.site, entities = step.entities, connections = step.connections,
-      mode = step.mode, platform = step.platform, tiles = step.tiles, tile_rects = step.tile_rects }
+      mode = step.mode, platform = step.platform, tiles = step.tiles, tile_rects = step.tile_rects, rails = step.rails }
   end,
   validate = function(step, index) validate_layout(step, "queue_plan build_layout step " .. index) end,
   -- A platform layout is remote: no body, no reach, placed in the tick its
@@ -3072,6 +3182,11 @@ M.layout_action = {
   budget_steps = function(step)
     if step.mode == "ghosts" or step.platform ~= nil then return 1 end
     local n = type(step.entities) == "table" and #step.entities or 1
+    -- A rail route's pieces, each a placement.
+    if type(step.rails) == "table" and step.anchor then
+      local ok, _, rows = pcall(with_rails, step)
+      for _, row in ipairs(ok and type(rows) == "table" and rows or {}) do n = n + row.pieces end
+    end
     for _, route in ipairs(type(step.connections) == "table" and step.connections or {}) do
       if point(route.from, "dx", "dy") and point(route.to, "dx", "dy") then
         n = n + math.abs(route.to.dx - route.from.dx) + math.abs(route.to.dy - route.from.dy) + 1

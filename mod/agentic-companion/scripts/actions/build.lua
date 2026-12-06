@@ -14,6 +14,7 @@ local transfer = require("scripts.actions.transfer")
 local craft = require("scripts.actions.craft")
 local platforms = require("scripts.platforms")
 local items = require("scripts.items")
+local rails = require("scripts.rails")
 
 local M = {}
 
@@ -296,6 +297,19 @@ end
 -- (its centre within half a tile of the requested position), or nil. An
 -- underground belt counts only with the same end and direction.
 function M.existing(c, proto, position, direction, belt_to_ground_type)
+  -- Rails cross: only a piece of the same name, spot and direction is the
+  -- same placement (never turn one rail into another).
+  local kind = rails.kind(proto)
+  if kind then
+    local ok_rails, found = pcall(c.surface.find_entities_filtered, { name = proto.name, position = position, force = c.force })
+    for _, e in ipairs(ok_rails and found or {}) do
+      if e.valid and math.abs(e.position.x - position.x) < 0.01 and math.abs(e.position.y - position.y) < 0.01
+        and rails.normal_direction(kind, e.direction) == rails.normal_direction(kind, direction) then
+        return e
+      end
+    end
+    return nil
+  end
   local ok, e = pcall(c.surface.find_entity, proto.name, position)
   if not (ok and e and e.valid) or e.force ~= c.force then return nil end
   if math.abs(e.position.x - position.x) > 0.5 or math.abs(e.position.y - position.y) > 0.5 then return nil end
@@ -357,6 +371,28 @@ function M.adopted_note(e, how)
   end
   return string.format("%s already stands at (%.1f, %.1f)%s", e.name, e.position.x, e.position.y,
     how == "rotated" and (" — turned it to face " .. dir_name(e.direction)) or "; nothing to place")
+end
+
+-- The entity prototype a place task builds (an older task: its item's).
+function M.task_proto(task)
+  local entity = task._entity_name and prototypes.entity and prototypes.entity[task._entity_name]
+  if entity then return entity end
+  local _, proto = rails.resolve(task.item)
+  return proto
+end
+
+-- A train as built: {id, carriages = [{name, position, facing}], facing}
+-- with facing the heading (0-15) of the given car; nil when unreadable.
+function M.train_summary(car)
+  local ok, train = pcall(function() return car.train end)
+  if not (ok and train) then return nil end
+  local out = { id = train.id, carriages = {} }
+  for i, e in ipairs(train.carriages) do
+    out.carriages[i] = { name = e.name, position = { x = math.floor(e.position.x * 100 + 0.5) / 100,
+      y = math.floor(e.position.y * 100 + 0.5) / 100 }, facing = math.floor(e.orientation * 16 + 0.5) % 16 }
+    if e == car then out.facing = out.carriages[i].facing; out.index = i end
+  end
+  return out
 end
 
 M.place = {}
@@ -436,18 +472,28 @@ function M.place.start(task)
   if type(task.position) ~= "table" or type(task.position.x) ~= "number" or type(task.position.y) ~= "number" then
     error("place requires position = {x, y}")
   end
-  local proto = prototypes.item[task.item]
-  if not proto then
+  -- An item that places something, or an entity some item places: a
+  -- curved rail is the item "rail", three of them.
+  local item_name, result, count = rails.resolve(task.item)
+  if not item_name then
+    if prototypes.item[task.item] then error(task.item .. " is not a placeable item") end
     error("no item called '" .. task.item .. "'")
   end
-  local result = proto.place_result
-  if not result then
-    error(task.item .. " is not a placeable item")
-  end
+  task._item, task._count = item_name, count or 1
   task._insert = insert_list(task.insert)
   if task.mirror ~= nil and type(task.mirror) ~= "boolean" then error("place mirror must be true or false") end
   task.direction = math.floor(tonumber(task.direction) or 0) % 16
   task._entity_name = result.name
+  -- Rails face 8 ways and snap to the rail grid (rails.lua); a train stop
+  -- snaps to it too. The place works where the game will build it.
+  local kind = rails.kind(result)
+  if kind then task.direction = rails.normal_direction(kind, task.direction) end
+  if rails.is_rolling_stock(result) then task.direction = task.direction - task.direction % 2 end
+  local snapped, moved = rails.snap(result, task.position, task.direction)
+  if snapped and moved then
+    task._asked_position = { x = task.position.x, y = task.position.y }
+    task.position = snapped
+  end
   local belt_error = M.belt_to_ground_error(task.item, result, task.belt_to_ground_type)
   if belt_error then error(belt_error) end
   -- The planet's (or platform's) conditions: no spot on this surface helps.
@@ -455,9 +501,11 @@ function M.place.start(task)
   if refused then error(refused.reason, 0) end
   -- The same entity already standing there is the placement.
   task._existing = M.existing(c, result, task.position, task.direction, task.belt_to_ground_type) or false
-  if not task._existing and c.get_item_count(task.item) == 0 and task.auto_supply == false
-    and craft.queued(c, task.item) == 0 then
-    error("I don't have any " .. task.item .. " in my inventory — craft or collect one first")
+  if not task._existing and c.get_item_count(item_name) < task._count and task.auto_supply == false
+    and craft.queued(c, item_name) == 0 then
+    error(task._count > 1 and string.format("a %s takes %d %s and I carry %d — craft or collect them first",
+      result.name, task._count, item_name, c.get_item_count(item_name))
+      or ("I don't have any " .. item_name .. " in my inventory — craft or collect one first"))
   end
   -- Targets are checked for reach after the approach walk (in tick), so a
   -- place begun far from its position is not refused before it walks there.
@@ -533,7 +581,8 @@ function M.place.tick(task)
     })
   end
 
-  local proto = prototypes.item[task.item].place_result
+  local proto = M.task_proto(task)
+  local item_name, need = task._item or task.item, task._count or 1
   -- A place begun by 0.21.0 has not looked for the same entity yet.
   if task._existing == nil then
     task._existing = M.existing(c, proto, task.position, task.direction, task.belt_to_ground_type) or false
@@ -555,7 +604,7 @@ function M.place.tick(task)
   -- starter items.
   if task.auto_supply ~= false and not task._supplied then
     local needs = {}
-    if c.get_item_count(task.item) == 0 then needs[1] = { name = task.item, count = 1 } end
+    if c.get_item_count(item_name) < need then needs[1] = { name = item_name, count = need } end
     for _, it in ipairs(task._insert or {}) do
       if c.get_item_count(it.name) < it.count then needs[#needs + 1] = { name = it.name, count = it.count } end
     end
@@ -563,7 +612,7 @@ function M.place.tick(task)
       local supplied = supply.ensure(task, needs, { bulk = true })
       if not supplied then return nil end
       if supplied.status ~= "done" then
-        if c.get_item_count(task.item) == 0 and craft.queued(c, task.item) == 0 then
+        if c.get_item_count(item_name) < need and craft.queued(c, item_name) == 0 then
           task._supplied = true
           return { status = "failed", detail = "can't place " .. task.item .. ": " .. tostring(supplied.detail),
             outcome = supplied.outcome }
@@ -586,9 +635,11 @@ function M.place.tick(task)
   local cleared = M.clear_footprint(task, c, proto, task.position, task.direction)
   if cleared ~= "ok" then return cleared end
   -- The item is still being hand-crafted: wait for it here.
-  if craft.awaits(c, task.item, 1) then return nil end
-  if c.get_item_count(task.item) == 0 then
-    return { status = "failed", detail = "I no longer have any " .. task.item .. " in my inventory" }
+  if craft.awaits(c, item_name, need) then return nil end
+  if c.get_item_count(item_name) < need then
+    return { status = "failed", detail = need > 1
+      and string.format("a %s takes %d %s and I carry %d", proto.name, need, item_name, c.get_item_count(item_name))
+      or ("I no longer have any " .. item_name .. " in my inventory") }
   end
 
   local expected_input, expected_output
@@ -597,7 +648,7 @@ function M.place.tick(task)
     if current.entity ~= task._input_target.entity then
       return { status = "failed", detail = "place input_target changed before placement; observe again" }
     end
-    local matches = output_targets.input_geometry_matches(c, prototypes.item[task.item].place_result,
+    local matches = output_targets.input_geometry_matches(c, proto,
       task.position, task.direction, current.entity)
     if not matches then
       return { status = "failed", detail = "place provisional input geometry changed before placement; observe again" }
@@ -609,7 +660,7 @@ function M.place.tick(task)
     if current.entity ~= task._output_target.entity then
       return { status = "failed", detail = "place output_target changed before placement; observe again" }
     end
-    local matches = output_targets.geometry_matches(c, prototypes.item[task.item].place_result,
+    local matches = output_targets.geometry_matches(c, proto,
       task.position, task.direction, current.entity)
     if not matches then
       return { status = "failed", detail = "place provisional output geometry changed before placement; observe again" }
@@ -618,14 +669,14 @@ function M.place.tick(task)
   end
 
   local can_place, placement_reason = placement_geometry.can_place(c,
-    prototypes.item[task.item].place_result, task.position, task.direction)
+    proto, task.position, task.direction)
   if not can_place then
     local picked = M.picked_up(task, task.position)
     return {
       status = "failed",
       detail = string.format("can't place %s at (%.1f, %.1f) — %s",
         task.item, task.position.x, task.position.y,
-        placement_reason == "CODEX_BODY_OVERLAP" and "CODEX_BODY_OVERLAP — walk clear of the exact collision footprint" or blocked_reason(c, task.position, prototypes.item[task.item].place_result, task.direction)),
+        placement_reason == "CODEX_BODY_OVERLAP" and "CODEX_BODY_OVERLAP — walk clear of the exact collision footprint" or blocked_reason(c, task.position, proto, task.direction)),
       outcome = picked and { picked_up = picked } or nil,
     }
   end
@@ -646,18 +697,29 @@ function M.place.tick(task)
         task.item, task.position.x, task.position.y),
     }
   end
-  c.remove_item({ name = task.item, count = 1 })
+  c.remove_item({ name = item_name, count = need })
   -- raise_built also reaches the registry; add is idempotent.
   pcall(registry.add, built)
+  -- Rolling stock: the train it joined, car by car.
+  if rails.is_rolling_stock(built) then
+    local train = M.train_summary(built)
+    local detail = string.format("placed %s at (%.1f, %.1f) facing %d on the rail; train %s has %d car%s%s",
+      task.item, built.position.x, built.position.y, train and train.facing or 0, train and train.id or "?",
+      train and #train.carriages or 1, train and #train.carriages == 1 and "" or "s",
+      train and #train.carriages > 1 and " (coupled)" or "")
+    return placed(task, c, built, { status = "done", detail = detail, outcome = { code = "PLACED", train = train } })
+  end
   if expected_input or expected_output then
     task._placed_entity, task._placed_tick = built, game.tick
     task._expected_input, task._expected_output = expected_input, expected_output
     return nil
   end
   local pairing = M.underground_pairing(built)
-  local detail = string.format("placed %s at (%.1f, %.1f)%s%s",
+  local detail = string.format("placed %s at (%.1f, %.1f)%s%s%s",
     task.item, built.position.x, built.position.y,
-    built.direction ~= 0 and (" facing " .. dir_name(built.direction)) or "", pairing_note(pairing))
+    built.direction ~= 0 and (" facing " .. dir_name(built.direction)) or "", pairing_note(pairing),
+    task._asked_position and string.format(" (the rail grid moved it from (%g, %g))", task._asked_position.x,
+      task._asked_position.y) or "")
   return placed(task, c, built, { status = "done", detail = detail,
     outcome = pairing and { detail = detail, underground = pairing } or nil })
 end

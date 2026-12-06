@@ -104,8 +104,8 @@ local args = bp.created[1]
 check(smelter.name == "smelter" and smelter.entities == 3 and smelter.size.w == 4 and smelter.size.h == 4,
   "capture reads the own entities in the area: 3 entities, 4 x 4 tiles")
 check(args.force == own and args.surface == surface and args.include_entities and args.include_modules
-  and not args.include_trains and not args.include_station_names and args.area.left_top.x == -2,
-  "capture asks create_blueprint for own entities and modules, no trains, over the requested area")
+  and not args.include_trains and args.include_station_names == true and args.area.left_top.x == -2,
+  "capture asks create_blueprint for own entities and modules, station names, no trains, over the requested area")
 local cost = {}
 for _, row in ipairs(smelter.cost) do cost[row.item] = row.count end
 check(cost["stone-furnace"] == 2 and cost.inserter == 1, "capture reports the cost to build")

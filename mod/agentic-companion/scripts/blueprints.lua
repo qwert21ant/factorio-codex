@@ -381,7 +381,7 @@ M.capture_job = {
     end
     local built = scratch()
     built.create_blueprint({ surface = c.surface, force = c.force, area = area, always_include_tiles = false,
-      include_entities = true, include_modules = true, include_station_names = false, include_trains = false,
+      include_entities = true, include_modules = true, include_station_names = true, include_trains = false,
       include_fuel = false })
     local count = built.is_blueprint_setup() and built.get_blueprint_entity_count() or 0
     local tiles = (area.right_bottom.x - area.left_top.x) * (area.right_bottom.y - area.left_top.y)
@@ -405,9 +405,11 @@ M.capture_job = {
 
 -- The entity a layout name places (an item or entity name).
 local function entity_name(name)
+  -- An entity name first: curved-rail-a is not the rail item's place_result.
+  local entity = prototypes.entity[name]
+  if entity and not prototypes.item[name] then return entity.name, entity end
   local item = prototypes.item[name]
   if item and item.place_result then return item.place_result.name, item.place_result end
-  local entity = prototypes.entity[name]
   if entity then return entity.name, entity end
 end
 
@@ -571,7 +573,9 @@ local HAND_FIELDS = { entity_number = true, name = true, position = true, direct
   recipe = true, recipe_quality = true, mirror = true, type = true, items = true, quality = true, wires = true,
   bar = true, filters = true, filter_mode = true, use_filters = true, override_stack_size = true,
   spoil_priority = true, input_priority = true, output_priority = true, filter = true,
-  ["chunk-filter"] = true, use_transitional_requests = true }
+  ["chunk-filter"] = true, use_transitional_requests = true,
+  -- A train stop's name, trains limit and priority (entity_settings station).
+  station = true, manual_trains_limit = true, priority = true }
 -- Copper wires between two electric poles of the blueprint are left to the
 -- poles' own connection when they are built (wires_ignored counts them);
 -- any other wire (circuit, or a power switch's copper, which never

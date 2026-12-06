@@ -31,6 +31,7 @@ local output_targets = require("scripts.output_target")
 local placement_geometry = require("scripts.placement_geometry")
 local factory_activity = require("scripts.factory_activity")
 local build = require("scripts.actions.build")
+local rails = require("scripts.rails")
 local entity_settings = require("scripts.entity_settings")
 local supply = require("scripts.actions.supply")
 local transfer = require("scripts.actions.transfer")
@@ -140,6 +141,17 @@ function M.start(task)
   local c = companion.require_companion()
   for index, step in ipairs(task.steps) do
     step.direction = math.floor(tonumber(step.direction) or 0) % 16
+    -- An entity name (a curved rail) becomes the item that places it and
+    -- how many one placement takes; rails and stops snap to the rail grid.
+    local item_name, entity, count = rails.resolve(step.item)
+    if item_name and step._entity_name == nil and step._count == nil then
+      if item_name ~= step.item then step._asked_name = step.item end
+      step.item, step._entity_name, step._count = item_name, entity.name, count
+      local kind = rails.kind(entity)
+      if kind then step.direction = rails.normal_direction(kind, step.direction) end
+      local snapped = rails.snap(entity, step.position, step.direction)
+      if snapped then step.position = snapped end
+    end
     local proto = prototypes.item[step.item]
     if step.belt_to_ground_type ~= nil and proto and proto.place_result then
       local belt_error = build.belt_to_ground_error(step.item, proto.place_result, step.belt_to_ground_type)
@@ -147,7 +159,7 @@ function M.start(task)
     end
     -- Nothing is placed when any entity's surface conditions fail here.
     local refused = proto and proto.place_result
-      and placement_geometry.condition_refusal(c.surface, "entity", proto.place_result.name)
+      and placement_geometry.condition_refusal(c.surface, "entity", step._entity_name or proto.place_result.name)
     if refused then error(string.format("step %d: %s", index, refused.reason), 0) end
     local function prepare_target(target, kind)
       local result = proto and proto.place_result
@@ -267,7 +279,7 @@ local function step_needs(task, c, step)
       local total = 0
       for n = first, last do
         local later = task.steps[task._retry_pass and task._deferred[n].index or n]
-        if later.item == name then total = total + 1 end
+        if later.item == name then total = total + (later._count or 1) end
         for _, it in ipairs(later._insert or {}) do if it.name == name then total = total + it.count end end
       end
       if c.get_item_count(name) < total then needs[#needs + 1] = { name = name, count = total } end
@@ -285,7 +297,7 @@ local function plan_needs(c, task)
     totals[name] = (totals[name] or 0) + n
   end
   for _, step in ipairs(task.steps) do
-    if not step._adopt then add(step.item, 1) end -- an adopted entity stands already
+    if not step._adopt then add(step.item, step._count or 1) end -- an adopted entity stands already
     for _, it in ipairs(step._insert or {}) do add(it.name, it.count) end
   end
   local needs = {}
@@ -701,10 +713,11 @@ function M.tick(task)
   if not proto then
     return advance(task, false, "no item called '" .. step.item .. "'")
   end
-  local place_result = proto.place_result
+  local place_result = step._entity_name and prototypes.entity and prototypes.entity[step._entity_name] or proto.place_result
   if not place_result then
     return advance(task, false, step.item .. " is not a placeable item")
   end
+  local need = step._count or 1
   -- The same entity already standing there is this step's placement.
   if task._existing_index ~= task._index then
     task._existing_index = task._index
@@ -741,8 +754,9 @@ function M.tick(task)
     task._supplied_index = task._index
   end
   -- Still in the crafting queue: walk on, wait for it at the placement.
-  if c.get_item_count(step.item) == 0 and craft.queued(c, step.item) == 0 then
-    return advance(task, false, "I don't have any " .. step.item .. " left in my inventory"
+  if c.get_item_count(step.item) < need and craft.queued(c, step.item) == 0 then
+    return advance(task, false, (need > 1 and string.format("a %s takes %d %s and I carry %d", place_result.name, need,
+      step.item, c.get_item_count(step.item)) or ("I don't have any " .. step.item .. " left in my inventory"))
       .. (task._short[step.item] and (" — " .. task._short[step.item]) or ""))
   end
 
@@ -778,9 +792,10 @@ function M.tick(task)
   local cleared = build.clear_footprint(task, c, place_result, step.position, step.direction)
   if cleared == nil then return nil end
   if cleared ~= "ok" then return advance(task, false, cleared.detail, cleared.outcome and cleared.outcome.code) end
-  if craft.awaits(c, step.item, 1) then return nil end
-  if c.get_item_count(step.item) == 0 then
-    return advance(task, false, "I don't have any " .. step.item .. " left in my inventory")
+  if craft.awaits(c, step.item, need) then return nil end
+  if c.get_item_count(step.item) < need then
+    return advance(task, false, need > 1 and string.format("a %s takes %d %s and I carry %d", place_result.name, need,
+      step.item, c.get_item_count(step.item)) or ("I don't have any " .. step.item .. " left in my inventory"))
   end
 
   local entity_name = place_result.name
@@ -864,7 +879,7 @@ function M.tick(task)
       "placing %s at (%.1f, %.1f) failed unexpectedly — try a slightly different spot",
       step.item, step.position.x, step.position.y))
   end
-  c.remove_item({ name = step.item, count = 1 })
+  c.remove_item({ name = step.item, count = need })
   -- raise_built also reaches the registry; add is idempotent.
   pcall(registry.add, built)
   step._placed_entity = built

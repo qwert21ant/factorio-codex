@@ -6,7 +6,8 @@
 --     splitter?: {input_priority?, output_priority?: left|none|right, filter?: item | false},
 --     chest?:    {slots?: int >= 0 | false (usable slots; false removes the limit), storage_filter?: item | false},
 --     collector?: {filters?: [asteroid chunk] ([] clears)},
---     silo?:     {auto_requests?: boolean} }
+--     silo?:     {auto_requests?: boolean},
+--     station?:  {name?: string, trains_limit?: int >= 0 | false (false: no limit), priority?: 0-255} }
 -- false is "none" (a Lua table cannot hold JSON null). validate checks the
 -- shape and item names; check says whether an entity takes them, before
 -- any write; apply writes only what differs and reads it back; read is
@@ -14,12 +15,15 @@
 -- cursor, a GUI or a player.
 local M = {}
 
-local GROUP_ORDER = { "inserter", "splitter", "chest", "collector", "silo" }
+local GROUP_ORDER = { "inserter", "splitter", "chest", "collector", "silo", "station" }
 local FIELDS = { inserter = { "filters", "mode", "stack_size", "spoil_priority" },
   splitter = { "input_priority", "output_priority", "filter" }, chest = { "slots", "storage_filter" },
-  collector = { "filters" }, silo = { "auto_requests" } }
+  collector = { "filters" }, silo = { "auto_requests" }, station = { "name", "trains_limit", "priority" } }
 -- The entity type each group (other than splitter and chest) belongs to.
-local GROUP_TYPE = { inserter = "inserter", collector = "asteroid-collector", silo = "rocket-silo" }
+local GROUP_TYPE = { inserter = "inserter", collector = "asteroid-collector", silo = "rocket-silo", station = "train-stop" }
+-- A train stop without a limit reads trains_limit as the largest uint32.
+local NO_LIMIT = 4294967295
+local MAX_STATION_NAME = 199
 local MODES = { whitelist = true, blacklist = true }
 local SPOIL = { fresh_first = true, spoiled_first = true, none = true }
 local SIDES = { left = true, none = true, right = true }
@@ -82,7 +86,7 @@ end
 -- Raises CONFIG_INVALID or UNKNOWN_ITEM on a malformed Settings object.
 function M.validate(settings, label)
   if type(settings) ~= "table" or next(settings) == nil then
-    fail("CONFIG_INVALID", label .. " needs at least one of inserter, splitter, chest, collector or silo")
+    fail("CONFIG_INVALID", label .. " needs at least one of inserter, splitter, chest, collector, silo or station")
   end
   for group, value in pairs(settings) do
     local fields = FIELDS[group]
@@ -147,6 +151,20 @@ function M.validate(settings, label)
   local r = settings.silo
   if r and r.auto_requests ~= nil and type(r.auto_requests) ~= "boolean" then
     fail("CONFIG_INVALID", label .. ".silo.auto_requests must be true or false")
+  end
+  local t = settings.station
+  if t then
+    if t.name ~= nil and (type(t.name) ~= "string" or t.name == "" or #t.name > MAX_STATION_NAME) then
+      fail("CONFIG_INVALID", string.format("%s.station.name must be a station name of 1-%d characters", label, MAX_STATION_NAME))
+    end
+    if t.trains_limit ~= nil and t.trains_limit ~= false then
+      count_field(label .. ".station.trains_limit", t.trains_limit)
+      if t.trains_limit >= NO_LIMIT then fail("CONFIG_INVALID", label .. ".station.trains_limit is too large (false removes the limit)") end
+    end
+    if t.priority ~= nil then
+      count_field(label .. ".station.priority", t.priority)
+      if t.priority > 255 then fail("CONFIG_INVALID", label .. ".station.priority must be 0-255 (50 is the default)") end
+    end
   end
 end
 
@@ -249,12 +267,18 @@ function M.current(e)
     out.collector = { filters = names }
   elseif e.type == "rocket-silo" then
     out.silo = { auto_requests = read(function() return e.use_transitional_requests end) == true }
+  elseif e.type == "train-stop" then
+    local limit = read(function() return e.trains_limit end)
+    out.station = { name = read(function() return e.backer_name end),
+      trains_limit = (type(limit) == "number" and limit < NO_LIMIT) and limit or false,
+      priority = read(function() return e.train_stop_priority end) or 50 }
   end
   return out
 end
 
 local DEFAULTS = { mode = "whitelist", stack_size = 0, spoil_priority = "none", input_priority = "none",
-  output_priority = "none", filter = false, slots = false, storage_filter = false, auto_requests = false }
+  output_priority = "none", filter = false, slots = false, storage_filter = false, auto_requests = false,
+  trains_limit = false, priority = 50 }
 
 -- The settings an entity has (non-default values only), or nil.
 function M.read(e)
@@ -315,6 +339,12 @@ local WRITERS = {
   },
   silo = {
     auto_requests = function(e, value) e.use_transitional_requests = value end,
+  },
+  station = {
+    name = function(e, value) e.backer_name = value end,
+    -- nil removes the limit (the game stores the largest uint32).
+    trains_limit = function(e, value) e.trains_limit = value or nil end,
+    priority = function(e, value) e.train_stop_priority = value end,
   },
 }
 
@@ -417,6 +447,12 @@ function M.to_blueprint(settings, row, kind)
   end
   local r = settings.silo
   if r and r.auto_requests ~= nil and kind == "rocket-silo" then row.use_transitional_requests = r.auto_requests end
+  local t = settings.station
+  if t and kind == "train-stop" then
+    if t.name then row.station = t.name end
+    if type(t.trains_limit) == "number" then row.manual_trains_limit = t.trains_limit end
+    if t.priority and t.priority ~= 50 then row.priority = t.priority end
+  end
   return row
 end
 
@@ -464,6 +500,12 @@ function M.from_blueprint(bp, kind, old_bar)
     if #list > 0 then out.collector = { filters = list } end
   elseif kind == "rocket-silo" then
     if bp.use_transitional_requests == true then out.silo = { auto_requests = true } end
+  elseif kind == "train-stop" then
+    local t = {}
+    if type(bp.station) == "string" and bp.station ~= "" then t.name = bp.station end
+    if tonumber(bp.manual_trains_limit) then t.trains_limit = math.floor(bp.manual_trains_limit) end
+    if tonumber(bp.priority) and bp.priority ~= 50 then t.priority = math.floor(bp.priority) end
+    if next(t) then out.station = t end
   end
   return next(out) and out or nil
 end

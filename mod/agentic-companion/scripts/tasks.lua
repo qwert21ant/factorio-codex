@@ -18,6 +18,7 @@ local move_entity = require("scripts.actions.move_entity")
 local area_ops = require("scripts.actions.area_ops")
 local configure = require("scripts.actions.configure")
 local wire = require("scripts.actions.wire")
+local trains = require("scripts.trains")
 local tiles = require("scripts.actions.tiles")
 local equip = require("scripts.actions.equip")
 local requests = require("scripts.requests")
@@ -332,7 +333,7 @@ end
 -- Plan steps that change an entity without an event naming it: the change
 -- journal's row names the step's action.
 local CHANGE_STEPS = { rotate_entity = "rotated", set_recipe = "changed", configure_entity = "changed",
-  copy_settings = "changed", wire_poles = "changed" }
+  copy_settings = "changed", wire_poles = "changed", couple_rolling_stock = "changed" }
 -- A direct rotate_entity tool call is the pilot's (journal_step(nil, ...)).
 local function journal_step(plan, step)
   local op = CHANGE_STEPS[step.action]
@@ -609,6 +610,8 @@ M.register_action("upgrade_area", area_ops.upgrade_action)
 M.register_action("copy_settings", area_ops.copy_action)
 M.register_action("configure_entity", configure.action)
 M.register_action("wire_poles", wire.action)
+M.register_action("train_schedule", trains.schedule_action)
+M.register_action("couple_rolling_stock", trains.couple_action)
 M.register_action("flush_fluid", transfer.flush_action)
 M.register_action("place_tiles", tiles.action)
 M.register_action("equip", equip.action)

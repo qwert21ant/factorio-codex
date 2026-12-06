@@ -39,6 +39,8 @@ local belt_trace = require("scripts.belt_trace")
 local power_graph = require("scripts.power_graph")
 local map_render = require("scripts.map_render")
 local power_history = require("scripts.power_history")
+local trains = require("scripts.trains")
+local rails = require("scripts.rails")
 benchmark.on_freeze = thoughts.refresh
 
 -- Where the body is ({state, surface_ref, platform_name?, rebind_refused?},
@@ -220,6 +222,11 @@ rpc.register("set_watch", read(watches.set))
 -- satisfaction, production and demand over a window.
 rpc.register("power_history", read(power_history.read))
 rpc.register("clear_watch", read(watches.clear))
+-- Trains (trains.lua): the force's trains as rows, their arrivals,
+-- departures and stops; rail routes (rails.lua) are arithmetic only.
+rpc.register("train_status", read(trains.status))
+rpc.register("train_history", read(trains.history))
+rpc.register("rail_route", read(rails.route_rpc))
 thoughts.register_rpcs(rpc)
 -- get_chunk is registered inside rpc.lua itself.
 
@@ -292,6 +299,12 @@ script.on_configuration_changed(initialize)
 -- One handler per period: on_nth_tick replaces an earlier registration.
 -- chores.on_nth is {[period] = function(event)}.
 local nth = { [120] = { function() companion.update_map_tag() end } }
+-- A train standing with no fuel has no state of its own: a few trains are
+-- read each time (trains.on_nth_fuel).
+nth[trains.FUEL_CHECK_TICKS] = { function()
+  local ok, err = pcall(trains.on_nth_fuel)
+  if not ok then errors.record("nth:train_fuel", err) end
+end }
 for period, handler in pairs(chores.on_nth) do
   nth[period] = nth[period] or {}
   table.insert(nth[period], handler)
@@ -402,6 +415,13 @@ end
 -- Hand-crafted items of the Codex player, counted for run_snapshot.
 script.on_event(defines.events.on_player_crafted_item, factory_activity.on_player_crafted_item)
 script.on_event(defines.events.on_chunk_charted, map_summary.on_chunk_charted)
+-- Arrivals, departures and stops of own trains (trains.lua's ring).
+if defines.events.on_train_changed_state then
+  script.on_event(defines.events.on_train_changed_state, function(event)
+    local ok, err = pcall(trains.on_state_changed, event)
+    if not ok then errors.record("event:on_train_changed_state", err) end
+  end)
+end
 script.on_event(defines.events.on_resource_depleted, map_summary.on_resource_depleted)
 script.on_event(defines.events.on_player_left_game, companion.on_player_left)
 script.on_event(defines.events.on_player_died, function(event)

@@ -59,6 +59,7 @@ local watches = require("scripts.watches")
 local journal = require("scripts.journal")
 local errors = require("scripts.errors")
 local entity_settings = require("scripts.entity_settings")
+local trains = require("scripts.trains")
 
 local M = {}
 
@@ -784,6 +785,7 @@ function M.event_state(params)
     end
   end
   local space_tick, space_events = platforms.event_state()
+  local train_tick, train_events = trains.event_state()
   -- Whether the force's labs stand idle: it has labs (the registry's cached
   -- count; trigger technologies finish before any lab exists) and no
   -- research running. nil while there is no body to name the force.
@@ -823,6 +825,9 @@ function M.event_state(params)
     -- last few (rocket_ready, rocket_launch_ordered, rocket_launched,
     -- platform_state_changed, cargo_delivered).
     last_space_event_tick = space_tick, space_events = space_events,
+    -- Own trains that stopped for no path, a full destination or no fuel
+    -- (trains.lua): the newest one's tick and the last few, oldest first.
+    last_train_event_tick = train_tick, train_events = train_events,
     -- {id, condition, surface, value, produced_per_min, tick} rows, oldest
     -- first; absent when none fired since watch_since.
     watch_fired = watches.fired_since(params.role, params.watch_since),

@@ -15,6 +15,7 @@ local jobs = require("scripts.jobs")
 local inserter_rate = require("scripts.inserter_rate")
 local craft = require("scripts.actions.craft")
 local directions = require("scripts.directions")
+local rails = require("scripts.rails")
 
 local M = {}
 
@@ -708,6 +709,87 @@ local function liquid_name(liquid)
   return liquid.fluid .. " ocean"
 end
 
+-- The rail rolling stock would stand on and the way it would face, into
+-- identity: on_rail {name, position, direction}, will_face (0-15), and the
+-- rolling stock it would couple to (couples_with, the nearest car within
+-- 8 tiles on a rail). With no rail under it, identity says NO_RAIL and the
+-- function returns true (refused).
+local RAIL_TYPES = { "straight-rail", "half-diagonal-rail", "curved-rail-a", "curved-rail-b",
+  "elevated-straight-rail", "elevated-half-diagonal-rail", "elevated-curved-rail-a", "elevated-curved-rail-b", "rail-ramp" }
+M.RAIL_TYPES = RAIL_TYPES
+local function heading_of_orientation(o) return math.floor((tonumber(o) or 0) * 16 + 0.5) % 16 end
+M.heading_of_orientation = heading_of_orientation
+function M.rolling_stock_check(c, surface, proto, pos, direction, identity)
+  local found = surface.find_entities_filtered({ position = pos, radius = 1.5, type = RAIL_TYPES, limit = 8 })
+  local best, best_d
+  for _, rail in ipairs(found) do
+    if rail.valid then
+      local d = (rail.position.x - pos.x) ^ 2 + (rail.position.y - pos.y) ^ 2
+      if not best_d or d < best_d then best, best_d = rail, d end
+    end
+  end
+  if not best then
+    identity.can_place, identity.code = false, "NO_RAIL"
+    identity.reason = string.format("a %s stands only on a rail, and no rail lies under (%g, %g): lay track first",
+      proto.name, pos.x, pos.y)
+    return true
+  end
+  identity.on_rail = { name = best.name, position = { x = best.position.x, y = best.position.y }, direction = best.direction }
+  -- The rail's two headings; the car faces the nearer, ties clockwise.
+  local ends = rails.live_ends(best)
+  if ends and ends.front and ends.back then
+    local wanted = direction % 16
+    local choice, choice_d
+    for _, e in ipairs({ ends.front, ends.back }) do
+      local cw = (e.direction - wanted) % 16
+      local dist = math.min(cw, 16 - cw) * 2 + (cw <= 8 and 0 or 1)
+      if not choice_d or dist < choice_d then choice, choice_d = e.direction, dist end
+    end
+    identity.will_face = choice
+  end
+  local near, near_d
+  for _, e in ipairs(surface.find_entities_filtered({ position = pos, radius = 8,
+    type = { "locomotive", "cargo-wagon", "fluid-wagon", "artillery-wagon" }, limit = 8 })) do
+    if e.valid then
+      local d = (e.position.x - pos.x) ^ 2 + (e.position.y - pos.y) ^ 2
+      if not near_d or d < near_d then near, near_d = e, d end
+    end
+  end
+  if near then
+    identity.couples_with = { name = near.name, position = { x = near.position.x, y = near.position.y },
+      train = (function() local ok, t = pcall(function() return near.train and near.train.id end); return ok and t or nil end)() }
+  end
+end
+
+-- A train stop serves trains moving the way it faces and stands on their
+-- right, two tiles from its rail's centre line; a signal governs trains
+-- moving opposite to the way it faces (it faces them), on their right. Adds
+-- serves or governs, and rail: the nearest rail within reach of where the
+-- track must run (or false), with a note when none lies there.
+local RIGHT = { [0] = { 1, 0 }, [4] = { 0, 1 }, [8] = { -1, 0 }, [12] = { 0, -1 } }
+function M.stop_or_signal_check(surface, proto, pos, direction, identity)
+  local stop = rails.is_train_stop(proto)
+  local heading = stop and direction or (direction + 8) % 16
+  if stop then identity.serves = heading else identity.governs = heading end
+  local right = RIGHT[heading - heading % 4]
+  local at = pos
+  local reach = 2.5
+  if stop and right and heading % 4 == 0 then
+    at = { x = pos.x - 2 * right[1], y = pos.y - 2 * right[2] }
+    reach = 1.1
+  end
+  local best, best_d
+  for _, rail in ipairs(surface.find_entities_filtered({ position = at, radius = reach, type = RAIL_TYPES, limit = 8 })) do
+    local d = (rail.position.x - at.x) ^ 2 + (rail.position.y - at.y) ^ 2
+    if rail.valid and (not best_d or d < best_d) then best, best_d = rail, d end
+  end
+  identity.rail = best and { name = best.name, position = { x = best.position.x, y = best.position.y }, direction = best.direction } or false
+  if not best then
+    identity.rail_note = stop and string.format("a stop facing %d stands right of its track: the rail must run through (%g, %g)",
+      direction, at.x, at.y) or "no rail within 2.5 tiles: a signal stands beside its rail, on the right of the trains it governs"
+  end
+end
+
 local function can_place_one(c, surface, item, position, direction)
   if type(item) ~= "string" then
     error("can_place requires item = <item name>")
@@ -719,13 +801,12 @@ local function can_place_one(c, surface, item, position, direction)
   end
   direction = math.floor(tonumber(direction) or 0) % 16
 
-  local item_proto = prototypes.item[item]
-  if not item_proto then
-    error("no item called '" .. item .. "' — check the spelling with describe_prototype")
-  end
-  local entity_proto = item_proto.place_result
-  if not entity_proto then
-    error(item .. " is not a placeable item — it doesn't turn into a building")
+  -- An item that places something, or an entity some item places (a
+  -- curved rail is placed by "rail", three of them).
+  local item_name, entity_proto, item_count = rails.resolve(item)
+  if not item_name then
+    if prototypes.item[item] then error(item .. " is not a placeable item — it doesn't turn into a building") end
+    error("no item or placeable entity called '" .. item .. "' — check the spelling with describe_prototype")
   end
 
   local identity = {
@@ -734,12 +815,50 @@ local function can_place_one(c, surface, item, position, direction)
     position = { x = pos.x, y = pos.y },
     direction = direction,
   }
-  -- The game builds a two-direction or unturnable entity facing another way
-  -- than asked: the check uses (and returns) the direction it will face.
-  local warning = directions.warning(entity_proto, direction)
-  if warning then
-    identity.direction_warning = warning
-    if warning.will_face then direction = warning.will_face; identity.direction = direction end
+  if item_name ~= item then identity.placed_by = item_name end
+  if item_count > 1 then identity.item_count = item_count end
+  local rail_kind = rails.kind(entity_proto)
+  if rail_kind then
+    -- Rails face 8 ways, and a straight piece folds d + 8 onto d.
+    local kept, note = rails.normal_direction(rail_kind, direction)
+    if kept ~= direction then
+      identity.direction_warning = { requested = direction, will_face = kept,
+        note = note or string.format("a %s with direction %d is the same piece as direction %d", entity_proto.name, direction, kept) }
+      direction, identity.direction = kept, kept
+    end
+  elseif rails.is_rolling_stock(entity_proto) then
+    -- Rolling stock faces one of its rail's two headings (rolling_stock_check).
+    direction = direction - direction % 2
+    identity.direction = direction
+  else
+    -- The game builds a two-direction or unturnable entity facing another way
+    -- than asked: the check uses (and returns) the direction it will face.
+    local warning = directions.warning(entity_proto, direction)
+    if warning then
+      identity.direction_warning = warning
+      if warning.will_face then direction = warning.will_face; identity.direction = direction end
+    end
+  end
+  -- Rails and train stops snap to the 2 x 2 rail grid: the check uses (and
+  -- returns) where the game will build them.
+  local snapped, moved = rails.snap(entity_proto, pos, direction)
+  if snapped then
+    if moved then
+      identity.position_warning = { requested = { x = pos.x, y = pos.y }, will_build_at = snapped,
+        note = string.format("the rail grid puts a %s with direction %d at (%g, %g), not (%g, %g)",
+          entity_proto.name, direction, snapped.x, snapped.y, pos.x, pos.y) }
+    end
+    pos = snapped
+    identity.position = { x = pos.x, y = pos.y }
+  end
+  if rail_kind then
+    identity.rail_ends = rails.ends(entity_proto, pos, direction)
+    identity.tiles = rails.tiles(entity_proto, pos, direction)
+  end
+  -- A stop or signal: the heading it serves or governs and the rail it
+  -- would stand beside (stop_or_signal_check).
+  if rails.is_train_stop(entity_proto) or rails.is_signal(entity_proto) then
+    M.stop_or_signal_check(surface, entity_proto, pos, direction, identity)
   end
   -- Everything the check reads, not only the centre, must be charted: an
   -- answer about a box or a pump's water reaching into uncharted land would
@@ -759,6 +878,11 @@ local function can_place_one(c, surface, item, position, direction)
   -- What an offshore pump pumps there.
   if entity_proto.type == "offshore-pump" then
     identity.fluid = placement_geometry.pumped_fluid(surface, entity_proto, pos, direction)
+  end
+  -- Rolling stock needs a rail under it: say so instead of naming trees.
+  if rails.is_rolling_stock(entity_proto) then
+    local refused = M.rolling_stock_check(c, surface, entity_proto, pos, direction, identity)
+    if refused then return identity end
   end
   local ok, placement_reason = placement_geometry.can_place(c, entity_proto, pos, direction)
   if ok then
@@ -812,6 +936,9 @@ local function can_place_one(c, surface, item, position, direction)
     end
   elseif companion_in_way then
     reason = "I'm standing there — I'll need to step aside before this can be placed"
+  elseif identity.rail_note then
+    -- A stop or signal with no rail where it needs one.
+    reason = identity.rail_note
   else
     reason = "blocked (terrain or overlap)"
   end
@@ -853,7 +980,8 @@ function M.can_place(params)
     end
     res.item = res.item or p.item
     res.direction = res.direction or math.floor(tonumber(p.direction) or 0) % 16
-    res.position = {
+    -- Where the game builds it (a rail snapped to its grid), else as asked.
+    res.position = type(res.position) == "table" and res.position or {
       x = tonumber(type(p.position) == "table" and p.position.x or nil),
       y = tonumber(type(p.position) == "table" and p.position.y or nil),
     }
@@ -864,8 +992,7 @@ function M.can_place(params)
   local planned = {}
   local platform = surfaces.is_platform(surface)
   for i, p in ipairs(params.placements) do
-    local item = prototypes.item[p.item]
-    local proto = item and item.place_result
+    local _, proto = rails.resolve(p.item)
     local position = out[i].position
     if proto and position.x and position.y then
       planned[i] = { proto = proto, position = position, direction = out[i].direction,
@@ -899,7 +1026,11 @@ function M.can_place(params)
       local overlaps = {}
       for j = 1, #params.placements do
         local other = planned[j]
-        if j ~= i and other and placement_geometry.overlaps(entry.area, other.area) then overlaps[#overlaps + 1] = j - 1 end
+        -- Rails cross and join each other, and rolling stock stands on them:
+        -- the game's own check decides those, not the boxes.
+        local track = other and ((rails.is_rail(entry.proto) and rails.is_train_entity(other.proto))
+          or (rails.is_rail(other.proto) and rails.is_train_entity(entry.proto)))
+        if j ~= i and other and not track and placement_geometry.overlaps(entry.area, other.area) then overlaps[#overlaps + 1] = j - 1 end
       end
       if #overlaps > 0 then out[i].overlaps_batch = overlaps end
       local output = output_targets.output_position(entry.proto, entry.position, entry.direction)
@@ -987,6 +1118,9 @@ local function describe_entity(ent, item_name, force)
     end
   end
   if item_name then out.placed_by_item = item_name end
+  -- How many of that item one placement takes (a curved rail: 3 rails).
+  local _, placing_count = rails.placing(ent)
+  if placing_count and placing_count > 1 then out.placed_by_count = placing_count end
 
   local ok, v
 
@@ -1086,6 +1220,25 @@ local function describe_entity(ent, item_name, force)
   -- The directions it can face (directions.lua) and its slots, item stack
   -- and fluid ports, as the prototype gives them.
   out.directions = directions.of(ent)
+  -- Rails, stops, signals and rolling stock: their grid, directions and
+  -- placement rules (rails.lua), from what the game was measured to do.
+  local rail = rails.describe(ent)
+  if rail then
+    out.rail = rail
+    if rail.directions then out.directions = rail.directions end
+  end
+  if rails.is_rolling_stock(ent) then
+    ok, v = pcall(function() return ent.joint_distance end)
+    if ok and type(v) == "number" then out.joint_distance = v end
+    ok, v = pcall(function() return ent.connection_distance end)
+    if ok and type(v) == "number" then out.connection_distance = v end
+    ok, v = pcall(function() return ent.speed end)
+    if ok and type(v) == "number" then out.max_speed = v end
+    ok, v = pcall(function() return ent.weight end)
+    if ok and type(v) == "number" then out.weight = v end
+    ok, v = pcall(function() return ent.fluid_capacity end)
+    if ok and type(v) == "number" and v > 0 then out.fluid_capacity = v end
+  end
   local slots = entity_slots(ent, burner)
   if slots then out.slots = slots end
   if item_name and prototypes.item[item_name] then
