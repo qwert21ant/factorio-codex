@@ -153,6 +153,8 @@ export const insertFields = {
 export const INSPECT_LIMIT = 64;
 const autoSupply = { auto_supply: z.boolean().optional() };
 export const configureFields = { ...position, platform: platformSelector.optional(), ...settingsGroups };
+/** A copper wire strung (or, with remove, taken down) between two own electric poles. */
+export const wirePolesFields = { from: point, to: point, remove: z.boolean().optional() };
 /** place_tiles: exactly one of area or positions, at most 1,024 tiles. */
 export const tilesFields = { item: itemName, area: z.object({ left_top: point, right_bottom: point }).strict().optional(),
   positions: z.array(point).min(1).max(1024).optional(), ...autoSupply };
@@ -224,6 +226,7 @@ const planSteps = [
   z.object({ action: z.literal("upgrade_area"), ...upgradeFields }).strict(),
   z.object({ action: z.literal("copy_settings"), ...copySettingsFields }).strict(),
   z.object({ action: z.literal("configure_entity"), ...configureFields }).strict(),
+  z.object({ action: z.literal("wire_poles"), ...wirePolesFields }).strict(),
   z.object({ action: z.literal("flush_fluid"), ...position, fluid: itemName.optional() }).strict(),
   z.object({ action: z.literal("place_tiles"), ...tilesFields }).strict(),
   z.object({ action: z.literal("set_requests"), ...requestsFields }).strict(),

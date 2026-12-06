@@ -59,7 +59,17 @@ export function mapText(data: Data): string {
   const rows = legend.map(([glyph, meaning]) => `  ${glyph.padEnd(4)} ${String(meaning)}`);
   const extra = [data.omitted_machines ? `(${data.omitted_machines} more machines not listed)` : "",
     data.hidden ? `(${data.hidden} entities reaching in from uncharted chunks not drawn)` : ""].filter(Boolean);
-  return [...lines, "", "Legend:", ...rows, ...extra].join("\n");
+  // The resource and terrain layers' totals; exact amounts stay in the JSON.
+  const resources = Array.isArray(data.resources) ? data.resources.map((row: any) =>
+    `  ${String(row.glyph ?? "?").padEnd(4)} ${row.name}: ${row.tiles} tiles, ${row.amount} in all` +
+    (row.covered ? `, ${row.covered} tiles under buildings` : "")) : [];
+  const terrain = data.terrain as any;
+  const ground = terrain && typeof terrain === "object" ? [`  liquid ${terrain.liquid?.tiles ?? 0} tiles` +
+    (terrain.liquid?.covered ? ` (${terrain.liquid.covered} under buildings)` : "") +
+    `, cliffs ${terrain.cliffs?.count ?? 0}, trees ${terrain.trees ?? 0}, rocks ${terrain.rocks ?? 0}`] : [];
+  return [...lines, "", "Legend:", ...rows, ...extra,
+    ...(resources.length ? ["", "Resources (exact amounts per tile in the JSON):", ...resources] : []),
+    ...(ground.length ? ["", "Terrain:", ...ground] : [])].join("\n");
 }
 
 export async function gameClient(argv: string[]) {

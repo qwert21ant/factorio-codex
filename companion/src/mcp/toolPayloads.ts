@@ -52,7 +52,8 @@ export function normalizeCanPlace(value: any, placements: Array<{ name: string; 
       ...entry,
       item: requested.name,
       position: entry?.position ?? { x: requested.x, y: requested.y },
-      direction: requested.direction ?? 0,
+      // The direction the game will build it facing (a direction_warning says when it differs).
+      direction: typeof entry?.direction === "number" ? entry.direction : requested.direction ?? 0,
       ...(entry?.can_place === false && typeof entry.reason !== "string" ? { reason: "placement rejected by Factorio" } : {}),
       ...(entry?.output_lands_on === false ? { output_lands_on: null } : {}),
       ...(entry?.pickup_from === false ? { pickup_from: null } : {}),
@@ -568,8 +569,7 @@ export function normalizeBeltGraph(value: any): any {
 export function normalizePowerGraph(value: any): any {
   if (!value || typeof value !== "object") return value;
   return { ...value,
-    poles: luaArray(value.poles ?? []).map((pole: any) => ({ ...pole, wires: luaArray(pole?.wires ?? []),
-      ...(pole?.outside === undefined ? {} : { outside: luaArray(pole.outside) }) })),
+    poles: luaArray(value.poles ?? []).map((pole: any) => ({ ...pole, wires: luaArray(pole?.wires ?? []) })),
     networks: luaArray(value.networks ?? []).map((net: any) => net?.generators === undefined ? net : { ...net, generators: luaObject(net.generators) }),
     ...(value.unpowered === undefined ? {} : { unpowered: luaArray(value.unpowered) }),
     ...(value.not_found === undefined ? {} : { not_found: luaArray(value.not_found) }) };
@@ -585,8 +585,21 @@ export function normalizePowerRemoval(value: any): any {
     losing_by_name: luaObject(value.losing_by_name) };
 }
 
-/** map_render: lines and machines as arrays, the legend as an object. */
+/** map_render: lines, machines, layers and runs as arrays; the legend and name counts as objects. */
 export function normalizeMapRender(value: any): any {
   if (!value || typeof value !== "object") return value;
-  return { ...value, lines: luaArray(value.lines ?? []), machines: luaArray(value.machines ?? []), legend: luaObject(value.legend) };
+  const terrain = value.terrain && typeof value.terrain === "object" ? { ...value.terrain,
+    liquid: { ...value.terrain.liquid, names: luaObject(value.terrain.liquid?.names), runs: luaArray(value.terrain.liquid?.runs ?? []) },
+    cliffs: { ...value.terrain.cliffs, positions: luaArray(value.terrain.cliffs?.positions ?? []) } } : undefined;
+  return { ...value, lines: luaArray(value.lines ?? []), machines: luaArray(value.machines ?? []), legend: luaObject(value.legend),
+    ...(value.layers === undefined ? {} : { layers: luaArray(value.layers) }),
+    ...(value.resources === undefined ? {} : { resources: luaArray(value.resources).map((row: any) =>
+      ({ ...row, runs: luaArray(row?.runs ?? []).map((run: any) => ({ ...run, amounts: luaArray(run?.amounts ?? []) })) })) }),
+    ...(terrain === undefined ? {} : { terrain }) };
+}
+
+/** power_history: networks as an array. */
+export function normalizePowerHistory(value: any): any {
+  if (!value || typeof value !== "object") return value;
+  return { ...value, networks: luaArray(value.networks ?? []) };
 }

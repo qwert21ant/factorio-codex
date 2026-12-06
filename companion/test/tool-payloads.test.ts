@@ -683,7 +683,7 @@ describe("registered MCP handler parity with the current Lua protocol", () => {
     expect(queued).toEqual([[{ action: "build_layout", ...layout }], [{ action: "get_items", item: "iron-plate", count: 20 }],
       [{ action: "get_items", item: "iron-gear-wheel", count: 10, craft: false }]]);
     expect(schemas.get_items.safeParse({ item: "iron-plate", count: 1, craft: "no" }).success).toBe(false);
-    expect(Object.keys(handlers)).toHaveLength(60);
+    expect(Object.keys(handlers)).toHaveLength(62);
   });
 });
 
@@ -704,6 +704,7 @@ describe("read-only FIFO state", () => {
     set_watch: { condition: { kind: "rate_below", item: "iron-plate", per_min: 1 } }, clear_watch: { all: true },
     belt_graph: { position: { x: 1, y: 2 } }, power_graph: { positions: [{ x: 1, y: 2 }] },
     power_removal: { positions: [{ x: 1, y: 2 }] }, map_render: { area: { left_top: { x: 0, y: 0 }, right_bottom: { x: 8, y: 8 } } },
+    power_history: {},
   };
   // next_event reports the body in its own block from the cheap event probe.
   const fifoTools = READ_ONLY_TOOLS.filter((name) => name !== "next_event");

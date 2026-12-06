@@ -11,9 +11,11 @@ export function shortText(value: unknown, limit = 320): string | undefined {
 }
 
 export function planSummary(data: Fields, full = false) {
-  const failed = Array.isArray(data.outcomes) ? data.outcomes.find(row => row?.status !== "completed") : undefined;
-  return { plan_id: data.plan_id, status: shortText(data.status), completed_steps: data.completed_steps,
-    total_steps: data.total_steps, first_failure: failed ? (full ? failed : {
+  const failed = Array.isArray(data.outcomes) ? data.outcomes.find(row => row?.status !== "completed")
+    : data.summary_only === true && data.failure && typeof data.failure === "object" ? data.failure as Fields : undefined;
+  return { plan_id: data.plan_id, status: shortText(data.status), queued_tick: data.queued_tick, started_tick: data.started_tick,
+    finished_tick: data.finished_tick, completed_steps: data.completed_steps,
+    total_steps: data.total_steps, ...(data.summary_only === true ? { summary_only: true } : {}), first_failure: failed ? (full ? failed : {
       step: failed.step, action: shortText(failed.action, 80), code: shortText(failed.code ?? failed.result?.code, 80),
       error: shortText(failed.error ?? failed.result?.failed?.[0]?.reason),
     }) : null, summary: full ? data.summary : shortText(data.summary) };
