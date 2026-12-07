@@ -64,6 +64,7 @@ factorio-codex map render --area '{"left_top":{"x":-40,"y":-120},"right_bottom":
 factorio-codex map render --area '{"left_top":{"x":-40,"y":-120},"right_bottom":{"x":0,"y":-90}}' --layers entities,terrain,resources --text
 factorio-codex catalog describe --names steam-engine,boiler
 factorio-codex power history --window-ticks 3600
+factorio-codex power history --since-tick 216000
 factorio-codex power wire --from '{"x":-20.5,"y":-100.5}' --to '{"x":-11.5,"y":-100.5}'
 factorio-codex plan submit --schema --step build_layout
 factorio-codex plan submit plan.json
@@ -135,9 +136,17 @@ and change nothing:
   in runs and cliff positions. `--text` prints the grid, legend, resource
   totals and terrain counts instead of JSON.
 - `power history` gives each network's minimum and average satisfaction,
-  production and demand over the last `--window-ticks` (at most ten
-  minutes), from samples the mod takes once a second of the 16 busiest
-  networks; no polling is needed.
+  production and demand over the last `--window-ticks` (default ten
+  minutes, at most six hours) or `--since-tick` (from that tick to now,
+  e.g. a job's start), from samples the mod takes once a second of the 16
+  busiest networks; no polling is needed. The mod keeps ten minutes of
+  one-second samples and six hours of minute rows rolled up from them:
+  `resolution` says which a network's answer used (`second`, `mixed` or
+  `minute`), `samples` counts one-second samples either way, and a minute
+  row counts whole, so `first_tick` may be up to a minute before the
+  window. `covered_from_tick` and `beyond_history` say when the request
+  reaches back further than the kept history. A merged or split network
+  gets a new id with its own history; the old id stays readable.
 - `catalog describe` gives an entity's `directions` (`[0, 4]` for a steam
   engine, `[0]` for a chest), `slots` by role, its item's `stack_size` and
   its `fluid_ports` facing north; an underground belt its
@@ -682,7 +691,7 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | `power_graph`, `power_removal` | both | poles in an area or at positions with every copper wire (the far pole's name and position, inside or outside), boundary poles, networks (generators, accumulators, consumers); `power_removal` is a dry run listing cut-off poles and consumers that would lose power |
 | `rail_route` | both | the rail pieces a route takes from a start point and heading through straight runs, points ahead and 22.5-degree-multiple turns: positions on the rail grid, directions, rails per piece, the end to chain from, the bill; arithmetic only |
 | `train_status`, `train_history` | both | the force's trains: cars in order with cargo and fuel, state, mode, speed, schedule, station, path, signal, `no_fuel`; the last 200 arrivals, departures and stops with cargo, and per train and station arrivals, average lap and stay |
-| `power_history` | both | per network over the last minutes: satisfaction min, average and last, short samples, production and demand min, average and max, from the mod's own once-a-second samples |
+| `power_history` | both | per network over a window (up to six hours) or `since_tick`: satisfaction min, average and last, short samples, production and demand min, average and max, from the mod's own once-a-second samples (ten minutes) and minute rows (six hours), with the `resolution` used |
 | `map_render` | both | a text map of an area of at most 64 x 64 tiles, two characters a tile, with axes, legend and numbered machines; `layers` adds terrain (liquid, cliffs, trees, rocks) and resources (amount levels, exact amounts in the JSON, also under buildings) |
 | `can_place`, `find_placement` | both | placement checks anywhere charted, on any surface (`surface`), with surface conditions; `find_placement` lists candidates nearest first (a drill's with its `resource_coverage`), and its `fluid` picks the liquid an offshore pump pumps |
 | `production_requirements`, `progression_status`, `describe_prototype` | both | recipe arithmetic with each raw material's `roots` (planet and how it is gathered), `unobtainable` and, with `planet`, `surface_limited` recipes; research; prototypes |
