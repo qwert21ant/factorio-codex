@@ -9,7 +9,8 @@
 -- the values this same scenario gave on 0.22.2 (recorded by running this
 -- file against the 0.22.2 mod). The only result differences allowed are the
 -- fields 0.22.3 adds, which the comparison names and drops: factory_status
--- `surface`, map_summary `surface` and `factory.surface`. The additive
+-- `surface`, map_summary `surface` and `factory.surface`, and the body's
+-- "character" stock holder, added since. The additive
 -- upkeep selection, line shares and supply states are asserted separately
 -- before comparing retained fields.
 local here = (arg and arg[0] or "."):match("^(.*)/[^/]+$") or "."
@@ -245,7 +246,7 @@ measured.upkeep = spent(before) .. " plan=" .. text(queued)
 before = snapshot()
 local status = factory_status.factory_status({})
 measured.status_cost = spent(before)
-local dropped = { "factory_status.surface", "map_summary.surface and factory.surface" }
+local dropped = { "factory_status.surface", "map_summary.surface, factory.surface and the character holder" }
 status.surface = nil
 local upkeep_selection = status.body and status.body.upkeep_selection
 check(upkeep_selection and upkeep_selection.tick == game.tick
@@ -307,6 +308,23 @@ local network = summary.power and summary.power.networks[1]
 check(network and network.supply_states and network.supply_states[1].state == "running",
   "map_summary's power row short of power lists its generating line's state too")
 if network then network.supply_states = nil end
+-- Stockpiles now also hold the body's main inventory as a "character" holder:
+-- checked here, then taken out of the comparison.
+local body_holders = 0
+for _, stock in ipairs(summary.stockpiles or {}) do
+  for index = #stock.holders, 1, -1 do
+    local holder = stock.holders[index]
+    if holder.kind == "character" then
+      body_holders = body_holders + 1
+      check(stock.item == "coal" and holder.count == 7 and holder.entity == "character"
+        and holder.position.x == 2 and holder.position.y == 2,
+        "map_summary stockpiles hold the body's main inventory as a character holder at its position")
+      stock.total = stock.total - holder.count
+      table.remove(stock.holders, index)
+    end
+  end
+end
+check(body_holders == 1, "the body's coal is its only character holder")
 measured.summary = text(summary)
 
 -- `texlua tests/mod/nauvis_unchanged_test.lua record` prints this

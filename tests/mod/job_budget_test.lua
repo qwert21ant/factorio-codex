@@ -43,6 +43,12 @@ local function in_area(position, area)
   local lt, rb = area.left_top or { x = area[1][1], y = area[1][2] }, area.right_bottom or { x = area[2][1], y = area[2][2] }
   return position.x >= lt.x and position.x < rb.x and position.y >= lt.y and position.y < rb.y
 end
+-- A native type filter: one type name, or a list of them.
+local function type_listed(filter, kind)
+  if type(filter) ~= "table" then return true end
+  for _, name in ipairs(filter) do if name == kind then return true end end
+  return false
+end
 local surface = object({
   index = 1,
   find_entities_filtered = function(filter)
@@ -58,7 +64,9 @@ local surface = object({
           or { world[key] or {}, resources[key] or {} }
         for _, list in ipairs(lists) do
           for _, e in ipairs(list) do
-            if in_area(rawget(e, "_position"), area) then out[#out + 1] = e end
+            if in_area(rawget(e, "_position"), area) and type_listed(filter.type, rawget(e, "_type")) then
+              out[#out + 1] = e
+            end
           end
         end
       end
@@ -92,6 +100,7 @@ package.loaded["scripts.tasks"] = { active_summary = function() return nil end, 
 local function own(values)
   local e = object(values)
   rawset(e, "_position", values.position)
+  rawset(e, "_type", values.type)
   local key = chunk_of(values.position.x, values.position.y)
   world[key] = world[key] or {}
   table.insert(world[key], e)
@@ -199,6 +208,27 @@ for _, detail in ipairs({ "aggregate", "full" }) do
       small_worst, large_worst))
   check(large_ticks > 5 * small_ticks and large_total > 10 * BOUND,
     string.format("map_summary %s spreads a large factory's %d calls over %d ticks", detail, large_total, large_ticks))
+end
+
+-- A stock read (items with include stockpiles alone) asks the engine for
+-- stock holders only, reads just their contents and skips the factory graph:
+-- the same stock rows in a fraction of the ticks and engine calls.
+do
+  prototypes.item["iron-plate"] = { name = "iron-plate" }
+  factory(600)
+  local whole, whole_ticks, _, whole_total = measure(map_summary.summary_job, { include = { "stockpiles" } })
+  local stock, stock_ticks, stock_worst, stock_total, stock_lua =
+    measure(map_summary.summary_job, { include = { "stockpiles" }, items = { "iron-plate" } })
+  local plates = stock and stock.stockpiles[1]
+  check(plates and plates.item == "iron-plate" and plates.total == 600 * 5 and #stock.stockpiles == 1
+    and whole.stockpiles[1].item == "iron-plate" and whole.stockpiles[1].total == plates.total
+    and stock.factory == nil and stock.skipped[1] == "factory" and whole.factory.machine_count == 1200,
+    "a stock read finds the stock the whole summary finds and skips the factory")
+  check(stock_worst <= BOUND and stock_lua <= INSTRUCTION_BOUND,
+    string.format("a stock read stays within %d engine calls a tick (%d)", BOUND, stock_worst))
+  check(stock_ticks * 10 <= whole_ticks and stock_total * 4 <= whole_total,
+    string.format("a stock read takes at most a tenth of the ticks (%d of %d) and a quarter of the engine calls (%d of %d)",
+      stock_ticks, whole_ticks, stock_total, whole_total))
 end
 
 -- The consumer touch index and undelivering-generator diagnostics used to

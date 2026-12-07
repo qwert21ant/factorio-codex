@@ -110,6 +110,35 @@ describe("public MCP to Lua DTO mappings", () => {
     const plain = (await handlers.map_summary({})).structuredContent;
     for (const key of ["stockpiles", "sites", "patches", "power", "problems", "force_flows_all"]) expect(plain, key).not.toHaveProperty(key);
   });
+  it("map_summary forwards an items filter with include stockpiles and returns a stock read without a factory", async () => {
+    const handlers: Record<string, (args: any) => Promise<any>> = {};
+    const descriptions: Record<string, string> = {};
+    const body = { entity: "character", position: { x: 1.5, y: -2 }, count: 7, kind: "character" };
+    const value = { tick: 50, summary: "stock tick 50: 1 of 2 item rows held; factory not read (items with include stockpiles alone)",
+      skipped: ["factory"], started_tick: 44, scope: "force_charted", consistency: "spread_over_ticks", charted_chunks: 9,
+      stockpiles: [{ item: "coal", total: 7, holders: [body], holders_omitted: 0 },
+        { item: "iron-plate", total: 0, holders: {}, holders_omitted: 0 }], stockpiles_omitted: 0 };
+    const call = vi.fn(async () => value);
+    registerMcpTools({ registerTool(name, config: any, handler) { descriptions[name] = config.description; handlers[name] = handler; } },
+      async () => ({ call } as unknown as Bridge), validConfig);
+    const output = await handlers.map_summary({ include: ["stockpiles"], items: ["coal", "iron-plate"] });
+    expect(call).toHaveBeenLastCalledWith("map_summary", { detail: "aggregate", flow_precision: "one_minute",
+      include: ["stockpiles"], items: ["coal", "iron-plate"] }, undefined);
+    expect(output.structuredContent).not.toHaveProperty("factory");
+    expect(output.structuredContent).toMatchObject({ skipped: ["factory"], stockpiles_omitted: 0 });
+    expect(output.structuredContent.stockpiles).toEqual([{ item: "coal", total: 7, holders: [body], holders_omitted: 0 },
+      { item: "iron-plate", total: 0, holders: [], holders_omitted: 0 }]);
+    expect(output.content[0].text).toContain("factory not read");
+    for (const refused of [{ items: ["coal"] }, { include: ["sites"], items: ["coal"] }, { include: ["stockpiles"], items: [] },
+      { include: ["stockpiles"], items: Array.from({ length: 33 }, () => "coal") }]) {
+      expect((await handlers.map_summary(refused)).isError, JSON.stringify(refused)).toBe(true);
+    }
+    expect(call).toHaveBeenCalledTimes(1);
+    // Holders are told apart by entity (prototype name) and kind, never by a name field.
+    expect(descriptions.map_summary).toMatch(/entity \(prototype name\), kind \(chest, machine_output, belt/);
+    expect(descriptions.map_summary).toContain("character: the body's main inventory");
+    expect(descriptions.map_summary).toContain('skipped: ["factory"]');
+  });
 
   it("factory_status passes the benchmark trial clock through and names it in the summary", async () => {
     const descriptions: Record<string, string> = {};

@@ -552,9 +552,11 @@ export function registerGameOperations(
     flow_fluids: z.array(z.string().min(1)).max(32).optional(),
     activity_since_tick: z.number().int().nonnegative().optional(),
     include: z.array(z.enum(MAP_SUMMARY_SECTIONS)).max(MAP_SUMMARY_SECTIONS.length).optional(),
+    items: z.array(z.string().min(1)).min(1).max(32).optional(),
     surface: surfaceRef.optional(),
-  }).strict();
-  tools.registerTool("map_summary", { description: "Detailed graph of the charted own factory on the body's surface, or the surface named (\"all\" sums flows over every surface): machine groups, flow rates, connections, line counts and character transfers. Prefer factory_status for routine reads. include adds capped sections: stockpiles, sites, patches (with factory_status's minutes_left, remaining_fraction or yield_percent), power (factory_status's power rows for every network), problems (problems_by_status counts every problem machine by status), flows_all. Reading is not reach.", inputSchema: mapSummarySchema }, async (p, extra) => {
+  }).strict().refine((p) => p.items === undefined || (p.include ?? []).includes("stockpiles"),
+    { message: "items filters the stockpiles section: include stockpiles", path: ["items"] });
+  tools.registerTool("map_summary", { description: "Detailed graph of the charted own factory on the body's surface, or the surface named (\"all\" sums flows over every surface): machine groups, flow rates, connections, line counts and character transfers. Prefer factory_status for routine reads. include adds capped sections: stockpiles, sites, patches (with factory_status's minutes_left, remaining_fraction or yield_percent), power (factory_status's power rows for every network), problems (problems_by_status counts every problem machine by status), flows_all. stockpiles: a row per item with its total and largest holders; each holder has entity (prototype name), kind (chest, machine_output, belt: a connected belt run located at its fullest belt, or character: the body's main inventory while it stands on that surface, counted in total too), position and count. items (1-32 item names, every quality, needs include stockpiles) limits stockpiles to those items, a row each (total 0 when nothing holds one), and joins belt runs only through belts carrying them; with stockpiles as the only section, aggregate detail and no flow_items, flow_fluids, activity_since_tick or surface \"all\", it reads stock alone, far faster, and returns no factory (skipped: [\"factory\"]). Reading is not reach.", inputSchema: mapSummarySchema }, async (p, extra) => {
     try { return result(normalizeMapSummary(await (await bridge()).call("map_summary", mapSummarySchema.parse(p), extra?.signal))); }
     catch (error) { return failure(error); }
   });

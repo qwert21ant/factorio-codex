@@ -435,6 +435,81 @@ check(crowded.problems_total == 150 and #crowded.problems == 64 and unfuelled_dr
   and crowded.problems_by_status.no_ingredients == 70 and crowded.problems_by_status.no_fuel == 75,
   "input waits never evict unpowered, unfuelled or output-blocked rows from the problems cap")
 
+-- The items filter and the body's main inventory as a holder.
+for _, name in ipairs({ "iron-plate", "copper-plate", "plastic-bar", "coal", "wood", "hidden-item" }) do
+  prototypes.item[name] = { name = name }
+end
+local function refused(params, needle)
+  local ok, message = pcall(summarize, params)
+  return not ok and tostring(message):find(needle, 1, true) ~= nil
+end
+local too_many = {}
+for index = 1, 33 do too_many[index] = "iron-plate" end
+check(refused({ include = { "stockpiles" }, items = too_many }, "1 to 32 item names")
+  and refused({ include = { "stockpiles" }, items = {} }, "1 to 32 item names")
+  and refused({ include = { "stockpiles" }, items = "iron-plate" }, "1 to 32 item names")
+  and refused({ include = { "sites" }, items = { "iron-plate" } }, "include stockpiles")
+  and refused({ include = { "stockpiles" }, items = { "iron-plat" } }, "UNKNOWN_ITEM"),
+  "items takes 1 to 32 known item names and needs include stockpiles")
+
+local main_inventory = inventory({ ["iron-plate"] = 12, coal = 7, wood = 3 })
+body.get_main_inventory = function() return main_inventory end
+local everything_stock = summarize({ include = { "stockpiles" } })
+local body_plates = row(everything_stock.stockpiles, "item", "iron-plate")
+local body_holder = holder(body_plates, "character")
+check(body_plates.total == 100 + 40 + 500 + 8 + 3 + 12 and body_holder ~= nil and body_holder.kind == "character"
+  and body_holder.count == 12 and body_holder.position.x == 0 and body_holder.position.y == 0
+  and holder(row(everything_stock.stockpiles, "item", "wood"), "character").count == 3
+  and everything_stock.factory ~= nil and everything_stock.skipped == nil,
+  "stockpiles hold the body's main inventory as a character holder at its position and count it in the total")
+
+-- A belt carrying no wanted item has its contents read, but not its links.
+local link_reads = 0
+for _, candidate in ipairs({ first, second }) do
+  local links = candidate.belt_neighbours
+  mock.read(candidate, "belt_neighbours", function() link_reads = link_reads + 1; return links end)
+end
+local _, full_ticks = summarize({ include = { "stockpiles" } })
+local unfiltered_link_reads = link_reads
+link_reads = 0
+local plastic_only = summarize({ include = { "stockpiles" }, items = { "plastic-bar" } })
+check(unfiltered_link_reads > 0 and link_reads == 0 and #plastic_only.stockpiles == 1 and plastic_only.stockpiles[1].total == 77,
+  "with items a belt holding none of them is no run member: its links are not read")
+
+local stock, stock_ticks = summarize({ include = { "stockpiles" }, items = { "iron-plate", "coal" } })
+local stock_plates, stock_coal = row(stock.stockpiles, "item", "iron-plate"), row(stock.stockpiles, "item", "coal")
+check(#stock.stockpiles == 2 and stock.stockpiles[1] == stock_plates and stock_plates.total == body_plates.total
+  and #stock_plates.holders == #body_plates.holders and stock_coal.total == 7
+  and holder(stock_coal, "character").count == 7 and #stock_coal.holders == 1,
+  "with items stockpiles cover only those items, every holder and the same totals")
+local filtered_belts = {}
+for _, candidate in ipairs(stock_plates.holders) do
+  if candidate.kind == "belt" then filtered_belts[#filtered_belts + 1] = candidate end
+end
+check(#filtered_belts == 2 and filtered_belts[1].count == 8 and filtered_belts[1].entity == "underground-belt"
+  and filtered_belts[2].count == 3 and filtered_belts[2].position.x == 50.5,
+  "with items belt runs carrying them still join through an underground pair")
+check(stock.factory == nil and stock.skipped and stock.skipped[1] == "factory" and #stock.skipped == 1
+  and stock.summary:find("factory not read", 1, true) ~= nil and stock.charted_chunks == 3
+  and stock.sites == nil and stock_ticks < full_ticks,
+  "items with include stockpiles alone reads stock only and says it skipped the factory")
+local guarded = summarize({ include = { "stockpiles" }, items = { "iron-plate", "hidden-item" } })
+local hidden_row = row(guarded.stockpiles, "item", "hidden-item")
+check(not names_anywhere(guarded, "hidden-chest") and not names_anywhere(guarded, "foreign")
+  and not names_anywhere(guarded, "oil-refinery") and row(guarded.stockpiles, "item", "iron-plate").total == stock_plates.total
+  and hidden_row.total == 0 and #hidden_row.holders == 0,
+  "a stock read keeps uncharted and foreign stock out; a named item nothing holds has a zero row")
+
+local with_sites = summarize({ include = { "stockpiles", "sites" }, items = { "iron-plate", "coal" } })
+check(with_sites.factory ~= nil and with_sites.skipped == nil and with_sites.sites ~= nil
+  and row(with_sites.stockpiles, "item", "iron-plate").total == stock_plates.total
+  and row(with_sites.stockpiles, "item", "coal").total == 7 and #with_sites.stockpiles == 2,
+  "with another section or a factory parameter the factory is read and stockpiles are still filtered")
+local with_flows = summarize({ include = { "stockpiles" }, items = { "coal" }, flow_items = { "coal" } })
+check(with_flows.factory ~= nil and with_flows.skipped == nil,
+  "a factory parameter beside items keeps the factory")
+body.get_main_inventory = nil
+
 mock.assert_clean()
 if failures > 0 then error(failures .. " player parity check(s) failed") end
 print("ALL PLAYER PARITY TESTS PASSED")

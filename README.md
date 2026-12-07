@@ -55,6 +55,7 @@ factorio-codex --help
 factorio-codex research --help
 factorio-codex game status
 factorio-codex factory status --sections power,research --surface nauvis
+factorio-codex map summary --include stockpiles --items iron-plate,coal
 factorio-codex belt measure --x -29.5 --y -107.5 --duration-ticks 3600
 factorio-codex belt result 1
 factorio-codex belt graph --position '{"x":-29.5,"y":-107.5}' --direction both
@@ -135,6 +136,20 @@ and change nothing:
   amounts in row runs, the tiles under buildings (`covered`), liquid tiles
   in runs and cliff positions. `--text` prints the grid, legend, resource
   totals and terrain counts instead of JSON.
+- `map summary --include stockpiles` lists every item held in charted own
+  chests, crafting-machine outputs and belts, and in the body's main
+  inventory while it stands on that surface, each with its `total` and its
+  largest `holders`. A holder has `entity` (its prototype name), `kind`
+  (`chest`, `machine_output`, `belt` for a connected belt run located at its
+  fullest belt, `character` for the body), `position` and `count`.
+  `--items` (1 to 32 item names, every quality) keeps only those items, a
+  row each (`total` 0 when nothing holds one); belt runs then join only
+  through belts carrying them. With `stockpiles` as the only section and no
+  factory option (`--flow-items`, `--flow-fluids`, `--activity-since-tick`,
+  `--surface all`, `--detail full`), it reads stock alone: the engine
+  returns only stock holders, only their contents are read and the factory
+  graph is skipped, so it ends in a fraction of the ticks; the result then
+  has no `factory` and says `skipped: ["factory"]`.
 - `power history` gives each network's minimum and average satisfaction,
   production and demand over the last `--window-ticks` (default ten
   minutes, at most six hours) or `--since-tick` (from that tick to now,
@@ -685,8 +700,8 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | `place_tiles` | both (read-only: dry run) | lay landfill, stone path, concrete, foundation or ice platform over an area or up to 1,024 positions, nearest first; a dry run counts the items |
 | `set_watch`, `clear_watch` | both | up to 16 watches per role on a force production rate, consumption above production, or a line's rate; one fires once as `watch_fired` in `next_event` when crossed and re-arms after 60 s at least 10% clear |
 | `platform_status` | both | space platforms: state, location, trip, speed, schedule, hub slots and requests; `detail: full` for one platform adds foundation, hub contents, entities, thrusters and turrets by name (with ammo), damage, losses since the last departure and `ghosts.missing` |
-| `map_summary` | both | full flow graph of the charted factory on one surface (`surface`; `"all"` sums flows); `include` adds `stockpiles`, `sites`, `patches`, `power`, `problems`, `flows_all` |
-| `observe_local`, `inspect_entity` | both | nearby entities (`radius` 1-30; `character.inventory` is what the body carries) and exact entity state with settings, temperature and `frozen`, up to 64 positions (the entity whose footprint holds the position; an empty position is an error naming the nearest entity) (own entities anywhere charted; `surface` on `inspect_entity`), or an `area` of at most 64 x 64 charted tiles listing own entities as compact rows (an underground belt with `belt_to_ground_type`); belts give `lanes` and `lane_mix`, inserters `holding`, and `trace: up\|down` walks belt lanes to their sources over own belts in charted chunks |
+| `map_summary` | both | full flow graph of the charted factory on one surface (`surface`; `"all"` sums flows); `include` adds `stockpiles`, `sites`, `patches`, `power`, `problems`, `flows_all`; stockpile holders carry `entity` (prototype name) and `kind` (`chest`, `machine_output`, `belt`, `character`: the body's main inventory); `items` limits stockpiles to named items, and with `stockpiles` alone reads stock only (no `factory`, `skipped: ["factory"]`) |
+| `observe_local`, `inspect_entity` | both | nearby entities (`radius` 1-30; `character.inventory` is what the body carries) and exact entity state with settings, temperature and `frozen`, up to 64 positions, each read on the entity whose footprint holds it (an empty position is an error naming the nearest entity; own entities anywhere charted; `surface` on `inspect_entity`), or an `area` of at most 64 x 64 charted tiles listing own entities as compact rows (an underground belt with `belt_to_ground_type`); belts give `lanes` and `lane_mix`, inserters `holding`, and `trace: up\|down` walks belt lanes to their sources over own belts in charted chunks |
 | `belt_graph` | both | the belt system around a belt as a graph: segments, turns, underground pairs, splitters (priorities, filter), loaders with lane contents; edges with lane mapping and splitter sides; sources, consumers, ends, unwalked neighbours, chart exits; `direction: up\|down\|both`, up to 1,000 belts |
 | `power_graph`, `power_removal` | both | poles in an area or at positions with every copper wire (the far pole's name and position, inside or outside), boundary poles, networks (generators, accumulators, consumers); `power_removal` is a dry run listing cut-off poles and consumers that would lose power |
 | `rail_route` | both | the rail pieces a route takes from a start point and heading through straight runs, points ahead and 22.5-degree-multiple turns: positions on the rail grid, directions, rails per piece, the end to chain from, the bill; arithmetic only |

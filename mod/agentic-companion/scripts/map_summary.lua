@@ -1799,12 +1799,13 @@ local function belt_lines(entity)
 end
 
 -- Inventories and transport lines both return an array of {name, quality, count}.
--- Contents by item key (a non-normal quality is "name@quality").
-local function add_contents(bucket, source)
+-- Contents by item key (a non-normal quality is "name@quality"); with a
+-- filter (a set of item names), only those items, in every quality.
+local function add_contents(bucket, source, filter)
   local ok, contents = pcall(function() return source.get_contents() end)
   if not ok or type(contents) ~= "table" then return end
   for _, row in ipairs(contents) do
-    if type(row) == "table" and type(row.name) == "string" then
+    if type(row) == "table" and type(row.name) == "string" and (not filter or filter[row.name]) then
       local key = items.key(row.name, row.quality)
       bucket[key] = (bucket[key] or 0) + (tonumber(row.count) or 0)
     end
@@ -2135,10 +2136,13 @@ end
 -- entity in one tick (power rows come from the registry: build_power). Records are plain (no entity reads): chests and crafting outputs
 -- carry record.contents; belts carry record.belt = {outputs = unit numbers
 -- it feeds, pair = its underground partner's unit, bucket = what its lines
--- hold}.
-local function sections_new(want)
-  return { want = want, items = {}, belts = {}, sites = {}, problems = {}, problems_total = 0,
+-- hold}. With an items filter every named item has a stock row, total 0
+-- when nothing holds it.
+local function sections_new(want, filter)
+  local A = { want = want, items = {}, belts = {}, sites = {}, problems = {}, problems_total = 0,
     problems_by_status = {} }
+  for name in pairs(filter or {}) do A.items[name] = { item = name, total = 0, holders = {}, holder_count = 0 } end
+  return A
 end
 
 local function holder_order(a, b)
@@ -2198,7 +2202,9 @@ end
 -- Belt contents as stock, a budget at a time: one holder per connected
 -- belt run, located at the run's entity carrying most of that item. Runs
 -- join through belt_neighbours among the collected (own, charted) belts
--- only, so a run never reaches into uncharted chunks. True once done.
+-- only, so a run never reaches into uncharted chunks. With an items filter
+-- only belts carrying one of the items are collected, so a belt without
+-- them splits a run. True once done.
 local function sections_belts(A, budget)
   local belts = A.belts
   A.phase = A.phase or 1
@@ -2313,8 +2319,16 @@ end
 --   force_flows  the capped force_flows rows' rates, a row at a time
 --   finish       groups and the capped rows: no list is longer than
 --                its cap here, so this tick's work does not grow with the factory
+-- A stock read (items with include stockpiles alone, aggregate detail, no
+-- factory parameter) runs only scan (stock holders by native type: chests,
+-- crafting machines, belts; just their contents) and sections, and its
+-- result leaves out factory (skipped = {"factory"}).
 -- Work items: one per engine call or so, plus the Lua work around it.
 local SCAN_CHUNK_COST, SCAN_ENTITY_COST, SCAN_FLUID_COST, SCAN_RESOURCE_COST = 4, 30, 16, 6
+-- A stock read's own work and constants, in one table (this file is at Lua's
+-- limit of main-chunk locals).
+local stock = { SCAN_COST = 8, BELT_LINK_COST = 4,
+  NEXT_STAGE = { scan = "sections", sections = "finish" } }
 
 -- Full detail builds its own chart lookup in budgeted job steps. The native
 -- chunk iterator, like queued LuaEntities, can live in the saved job state.
@@ -2384,29 +2398,64 @@ end
 
 local function unit_of(entity) return number_property(entity, "unit_number") end
 
--- A plain record of an own entity for the requested sections.
+-- A plain record of an own entity for the requested sections. With an items
+-- filter a belt carrying none of them is no run member: its links are not
+-- read and it gets no record.belt.
 local function own_record(S, entity, raw_status)
   local record = { entity = { name = entity.name, type = entity.type, unit_number = unit_of(entity),
     position = xy(entity.position) }, status = raw_status }
-  local kind = entity.type
+  local kind = record.entity.type
+  local filter = S.items_filter
   if S.want.stockpiles then
     if CHEST_TYPES[kind] or OUTPUT_TYPES[kind] then
       local inventory = stock_inventory(entity)
       record.contents = {}
-      if inventory then add_contents(record.contents, inventory) end
+      if inventory then add_contents(record.contents, inventory, filter) end
     elseif BELT_TYPES[kind] then
-      local belt = { outputs = {}, bucket = {} }
+      local bucket = {}
+      for _, line in ipairs(belt_lines(entity)) do add_contents(bucket, line, filter) end
+      if filter and next(bucket) == nil then return record end
+      local belt = { outputs = {}, bucket = bucket }
       local ok, outputs = pcall(function() return entity.belt_neighbours.outputs end)
       for _, other in ipairs(ok and type(outputs) == "table" and outputs or {}) do belt.outputs[#belt.outputs + 1] = unit_of(other) end
       if kind == "underground-belt" then
         local ok_pair, pair = pcall(function() return entity.neighbours end)
         belt.pair = ok_pair and pair and unit_of(pair) or nil
       end
-      for _, line in ipairs(belt_lines(entity)) do add_contents(belt.bucket, line) end
       record.belt = belt
     end
   end
   return record
+end
+
+-- One stock holder found in a chunk (a stock read): its contents only.
+function stock.scan(S, entity, c, budget)
+  if not entity.valid then
+    S.omissions.invalid_entities = S.omissions.invalid_entities + 1
+    return
+  end
+  local position = entity.position
+  if not charted(c.force, c.surface, position, c.platform) then return end
+  local key = string.format("%s\0%s\0%.17g\0%.17g", entity.name, entity.type, position.x, position.y)
+  if S.seen_landmark[key] then return end
+  S.seen_landmark[key] = true
+  local record = own_record(S, entity)
+  if record.belt then budget.left = budget.left - stock.BELT_LINK_COST end
+  sections_add(S.sections, record)
+end
+
+-- The body's main inventory as one more holder when it stands on the
+-- summarized surface: one inventory read.
+function stock.character(S, target)
+  if not target.here then return end
+  local character = companion.get()
+  if not (character and character.valid) then return end
+  local ok, inventory = pcall(function() return character.get_main_inventory() end)
+  if not (ok and inventory) then return end
+  local contents = {}
+  add_contents(contents, inventory, S.items_filter)
+  local holder = { name = "character", position = character.position }
+  for item, count in pairs(contents) do hold(S.sections, item, count, holder, "character") end
 end
 
 -- One own entity found in a chunk: its landmark, group, flow node and record.
@@ -2554,7 +2603,9 @@ local function fetch_chunk(S, chunk, c, budget)
     S.rqueue, S.ri = c.surface.find_entities_filtered({ area = area, type = "resource" }), 1
     fetch_water(S, chunk, c, budget)
   end
-  S.queue, S.qi = c.surface.find_entities_filtered({ area = area, force = c.force }), 1
+  -- A stock read asks the engine for stock holders only.
+  S.queue, S.qi = c.surface.find_entities_filtered({ area = area, force = c.force,
+    type = S.stock_only and STOCK_TYPE_NAMES or nil }), 1
 end
 
 local function scan(S, budget, c)
@@ -2569,8 +2620,13 @@ local function scan(S, budget, c)
       scan_resource(S, S.rqueue[S.ri], c)
       S.ri = S.ri + 1
     elseif S.queue and S.queue[S.qi] then
-      budget.left = budget.left - SCAN_ENTITY_COST
-      scan_entity(S, S.queue[S.qi], c, budget)
+      if S.stock_only then
+        budget.left = budget.left - stock.SCAN_COST
+        stock.scan(S, S.queue[S.qi], c, budget)
+      else
+        budget.left = budget.left - SCAN_ENTITY_COST
+        scan_entity(S, S.queue[S.qi], c, budget)
+      end
       S.qi = S.qi + 1
     else
       S.queue, S.rqueue = nil, nil
@@ -2895,6 +2951,43 @@ local function finish(S, c)
   })
 end
 
+-- A stock read's result: the stock rows without the factory it did not read.
+function stock.finish(S)
+  local rows, omitted = sections_stockpiles(S.sections)
+  local held = 0; for _, row in ipairs(rows) do if row.total > 0 then held = held + 1 end end
+  return { tick = game.tick, surface = S.surface_ref, started_tick = S.started_tick, scope = "force_charted",
+    consistency = "spread_over_ticks", charted_chunks = S.chunk_total, skipped = { "factory" },
+    summary = string.format("stock tick %d: %d of %d item rows held; factory not read (items with include stockpiles alone)",
+      game.tick, held, #rows),
+    stockpiles = rows, stockpiles_omitted = omitted }
+end
+
+-- The items filter (1 to 32 item names) as a set of names, or nil.
+function stock.parse_items(items, want)
+  if items == nil then return nil end
+  if type(items) ~= "table" or #items < 1 or #items > 32 then
+    error("map_summary items must contain 1 to 32 item names", 0)
+  end
+  if not want.stockpiles then error("map_summary items filters the stockpiles section: include stockpiles", 0) end
+  local filter = {}
+  for _, name in ipairs(items) do
+    if type(name) ~= "string" or name == "" then error("map_summary items must contain 1 to 32 item names", 0) end
+    local ok, prototype = pcall(function() return prototypes.item[name] end)
+    if not (ok and prototype) then error(string.format("UNKNOWN_ITEM: map_summary items: no item called '%s'", name), 0) end
+    filter[name] = true
+  end
+  return filter
+end
+
+-- A stock read: items with include stockpiles alone, aggregate detail and
+-- no parameter about the factory (flows, transfers, every surface).
+function stock.read(params, want, detail)
+  if params.items == nil or detail ~= "aggregate" or params.surface == "all" or params.flow_items ~= nil
+    or params.flow_fluids ~= nil or params.activity_since_tick ~= nil then return false end
+  for name in pairs(want) do if name ~= "stockpiles" then return false end end
+  return true
+end
+
 local function summary_start(params)
   params = type(params) == "table" and params or {}
   local detail = params.detail or "aggregate"
@@ -2913,6 +3006,8 @@ local function summary_start(params)
     error("activity_since_tick must be an integer tick", 0)
   end
   local want = parse_include(params.include)
+  local filter = stock.parse_items(params.items, want)
+  local stock_only = stock.read(params, want, detail)
   if params.surface ~= nil and type(params.surface) ~= "string" and type(params.surface) ~= "table" then
     error("map_summary surface must be a planet name, \"platform:<index>\", {platform = name or index} or \"all\"", 0)
   end
@@ -2927,14 +3022,16 @@ local function summary_start(params)
     activity_since_tick = params.activity_since_tick,
     explicit_flows = params.flow_items ~= nil or params.flow_fluids ~= nil, flow_candidates = {},
     -- Requested sections accumulate as own entities are read.
-    sections = (want.stockpiles or want.sites or want.problems) and sections_new(want) or nil,
+    sections = (want.stockpiles or want.sites or want.problems) and sections_new(want, filter) or nil,
+    items_filter = filter, stock_only = stock_only or nil,
     seen_landmark = {}, groups_by_key = {}, electric_networks = {}, visible_chunks = 0,
     omissions = { capped_groups = 0, capped_flows = 0, unsupported_entities = 0,
       invalid_entities = 0, unsupported_flow_statistics = 0, capped_flow_nodes = 0,
       capped_flow_edges = 0, capped_edge_diagnostics = 0 },
-    flow = { stage = 1, flow_entities = {}, node_list = {},
-      activity = factory_activity.snapshot(params.activity_since_tick, true) },
+    flow = not stock_only and { stage = 1, flow_entities = {}, node_list = {},
+      activity = factory_activity.snapshot(params.activity_since_tick, true) } or nil,
     stage = "scan", body = { x = c.position.x, y = c.position.y } }
+  if want.stockpiles then stock.character(S, target) end
   for _, name in ipairs(params.flow_items or {}) do add_flow_candidate(S.flow_candidates, "item", name) end
   for _, name in ipairs(params.flow_fluids or {}) do add_flow_candidate(S.flow_candidates, "fluid", name) end
   if detail == "full" then
@@ -2960,6 +3057,7 @@ local NEXT_STAGE = { chunks = "scan", scan = "water_edges", water_edges = "flow"
 
 local function summary_step(S, budget)
   local c = summary_context(S)
+  local next_stage = S.stock_only and stock.NEXT_STAGE or NEXT_STAGE
   while budget.left > 0 do
     local stage = S.stage
     local done
@@ -2970,10 +3068,11 @@ local function summary_step(S, budget)
     elseif stage == "flows_all" then done = not S.want.flows_all or flows_all(S, budget, c)
     elseif stage == "sections" then done = not S.sections or sections_belts(S.sections, budget)
     elseif stage == "force_flows" then done = force_flows(S, budget, c)
+    elseif S.stock_only then return stock.finish(S)
     -- A summary a 0.22.2 or older save left at its finish reads its flows first.
     elseif S.force_flows == nil then S.stage = "force_flows"
     else return finish(S, c) end
-    if done then S.stage = NEXT_STAGE[stage] end
+    if done then S.stage = next_stage[stage] end
   end
   return nil
 end
