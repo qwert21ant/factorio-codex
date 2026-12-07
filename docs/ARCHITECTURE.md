@@ -43,7 +43,9 @@ registered in `scripts/rpc.lua`. The mod owns everything deterministic:
   and `map_render` draws an area as text, with its terrain and resources
   when asked (`scripts/map_render.lua`). `power_history`
   (`scripts/power_history.lua`) samples the busiest electric networks once a
-  second into bounded rings and reads a window of them. The directions an
+  second into bounded rings (ten minutes of samples, six hours of minute
+  rows rolled up as each sample arrives) and reads a window or the time
+  since a tick from them, minute rows only where the samples are gone. The directions an
   entity can face come from its prototype (`scripts/directions.lua`), so
   `describe_prototype`, `can_place` and layout dry runs agree with what the
   game builds. Heavy reads run as jobs spread over ticks (`scripts/jobs.lua`).

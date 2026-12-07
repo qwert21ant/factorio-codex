@@ -89,6 +89,8 @@ check(type(storage.world_policy) == "table" and #storage.world_policy.errors == 
 check(type(storage.handler_errors) == "table" and storage.handler_errors.count == 0 and #storage.handler_errors.recent == 0,
   "an older save gains an empty handler error ring")
 storage.handler_errors.count, storage.handler_errors.recent[1] = 1, { tick = 3, where = "rpc:ping", error = "y" }
+check(next(storage.power_history.networks) == nil and storage.power_history.started_tick == game.tick,
+  "an older save without power samples starts their history at the upgrade")
 check(type(storage.travel) == "table" and next(storage.travel.arrivals) == nil and storage.travel.active == nil
   and storage.tasks.surface_changed == nil and type(storage.patch_caches) == "table",
   "an older save gains the travel store and per-surface patch caches; no trip or surface change is invented")
@@ -112,6 +114,7 @@ check(storage.milestones.rocket_ready_tick == 5 and storage.milestones.research.
   and storage.tasks.holds.recent[1].cause == "mine", "a later configuration change keeps the milestones and hold episodes")
 check(storage.handler_errors.count == 1 and #storage.handler_errors.recent == 1,
   "a later configuration change keeps the handler error ring")
+check(storage.power_history.started_tick == 500000, "a later configuration change keeps where the power history starts")
 storage.travel.active = { task_id = 7, to = "vulcanus", since_tick = 1 }
 storage.travel.arrivals[3] = { location = "vulcanus", tick = 2 }
 storage.tasks.surface_changed = { from = "nauvis", to = "platform:3" }

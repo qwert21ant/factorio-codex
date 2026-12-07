@@ -327,8 +327,37 @@ function M.init()
   -- since the save gained the ring, and recent, the last few {tick, where,
   -- error}, oldest first. An older save starts it empty.
   storage.handler_errors = storage.handler_errors or { count = 0, recent = {} }
-  -- power_history.lua's samples: {networks = {[id] = ring}}.
-  storage.power_history = storage.power_history or { networks = {} }
+  -- power_history.lua's samples: started_tick (where the kept history
+  -- begins) and networks: {[id] = {surface, ticks, production, satisfaction,
+  -- demand, next, count (the one-second ring), last_tick, last_production,
+  -- last_satisfaction, last_demand (the newest sample), minutes (the minute
+  -- ring: head, count and one array per column, power_history.MINUTE_FIELDS)}}.
+  -- A save from before the minute rows gains an empty minute ring and the
+  -- last values from its newest second sample per network; its history
+  -- begins at its oldest second sample.
+  local power = storage.power_history or { networks = {}, started_tick = game and game.tick or 0 }
+  storage.power_history = power
+  power.networks = power.networks or {}
+  for _, rec in pairs(power.networks) do
+    if not rec.minutes then
+      local minutes = { head = 0, count = 0 }
+      for _, field in ipairs({ "first", "last", "n", "sat_min", "sat_sum", "short", "p_n", "p_min", "p_sum", "p_max",
+        "d_min", "d_sum", "d_max" }) do minutes[field] = {} end
+      rec.minutes = minutes
+    end
+    if rec.last_satisfaction == nil and (rec.count or 0) > 0 then
+      local newest = (rec.next - 2) % #rec.ticks + 1
+      rec.last_production, rec.last_satisfaction, rec.last_demand = rec.production[newest], rec.satisfaction[newest], rec.demand[newest]
+    end
+  end
+  if power.started_tick == nil then
+    local started = game and game.tick or 0
+    for _, rec in pairs(power.networks) do
+      local oldest = rec.ticks and (rec.ticks[rec.next] or rec.ticks[1])
+      if oldest and oldest < started then started = oldest end
+    end
+    power.started_tick = started
+  end
   -- Bot-set watches (watches.lua): next_id; list, every role's watches in
   -- the order set ({id, role, kind, item, fluid, per_min, line, at, force,
   -- surface, armed, value, made, fired_tick, clear_since});

@@ -24,7 +24,7 @@ export const definitions: Record<string, [string, string]> = {
   "belt graph": ["belt_graph", "Read the belt system around a belt as a graph of segments, splitters, undergrounds, sources and consumers."],
   "power graph": ["power_graph", "List electric poles, their copper wires, boundary links and networks in an area or at positions."],
   "power removal": ["power_removal", "Calculate which poles and consumers would lose power if poles were removed (dry run)."],
-  "power history": ["power_history", "Read minimum and average satisfaction, production and demand per network over recent ticks."],
+  "power history": ["power_history", "Read minimum and average satisfaction, production and demand per network over a window or since a tick (up to six hours)."],
   "power wire": ["wire_poles", "String or remove a copper wire between two existing poles."],
   "plan submit": ["queue_plan", "Queue a plan and immediately return its ID."],
   "plan run": ["run_plan", "Submit a plan and wait for execution in the same request."],

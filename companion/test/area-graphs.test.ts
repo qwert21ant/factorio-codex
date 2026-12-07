@@ -52,6 +52,10 @@ describe("belt, power and map reads", () => {
     expect(call).toHaveBeenLastCalledWith("power_history", { window_ticks: 3600 }, undefined);
     await handlers.power_history!(schemas.power_history.parse({}));
     expect(call).toHaveBeenLastCalledWith("power_history", {}, undefined);
+    await handlers.power_history!(schemas.power_history.parse({ since_tick: 120_000, network_id: 4 }));
+    expect(call).toHaveBeenLastCalledWith("power_history", { since_tick: 120_000, network_id: 4 }, undefined);
+    await handlers.power_history!(schemas.power_history.parse({ window_ticks: 1_296_000 }));
+    expect(call).toHaveBeenLastCalledWith("power_history", { window_ticks: 1_296_000 }, undefined);
   });
 
   it("refuse malformed input before any RPC", async () => {
@@ -67,7 +71,10 @@ describe("belt, power and map reads", () => {
     expect(schemas.map_render.safeParse({ area, layers: ["water"] }).success).toBe(false);
     expect(schemas.map_render.safeParse({ area, layers: [] }).success).toBe(false);
     expect(schemas.power_history.safeParse({ window_ticks: 59 }).success).toBe(false);
-    expect(schemas.power_history.safeParse({ window_ticks: 36_001 }).success).toBe(false);
+    expect(schemas.power_history.safeParse({ window_ticks: 1_296_001 }).success).toBe(false);
+    expect(schemas.power_history.safeParse({ window_ticks: 3600, since_tick: 0 }).success).toBe(false);
+    expect(schemas.power_history.safeParse({ since_tick: -1 }).success).toBe(false);
+    expect(schemas.power_history.safeParse({ since_tick: 1.5 }).success).toBe(false);
   });
 
   it("turn Lua's empty tables into arrays and objects", () => {
