@@ -34,7 +34,11 @@ export interface MapSummary {
   resources?: Array<{ name: string; entity_count: number; total_amount: number; nearest: Position; observed_tick: number }>;
   water_edges?: Array<{ land: Position; water: Position; observed_tick: number }>;
   factory_landmarks?: Array<{ name: string; type: string; position: Position; direction?: number; status?: string; recipe?: string; observed_tick: number }>;
-  factory: {
+  /** A stock read (items with include stockpiles alone) reads no factory and
+   *  names it here; started_tick, scope and consistency then sit at the top. */
+  skipped?: Array<"factory">; started_tick?: number; scope?: "force_charted"; consistency?: "spread_over_ticks";
+  /** Absent from a stock read (skipped). */
+  factory?: {
     /** Read over several ticks (a job): started_tick to collected_at_tick. */
     scope: "force_charted"; started_tick: number; collected_at_tick: number; consistency: "spread_over_ticks";
     charted_chunks: number; currently_visible_charted_chunks: number; machine_count: number;
@@ -49,8 +53,10 @@ export interface MapSummary {
     character_transfers: Record<string, unknown>; omissions: Record<string, number>; partial: boolean;
   };
   // Present only when named in `include`; own-force and charted-chunk scope.
+  /** entity is the holder's prototype name; a character holder is the body's
+   *  main inventory while it stands on the summarized surface. */
   stockpiles?: Array<{ item: string; total: number; holders_omitted: number;
-    holders: Array<{ entity: string; position: Position; count: number; kind: "chest" | "machine_output" | "belt" }> }>;
+    holders: Array<{ entity: string; position: Position; count: number; kind: "chest" | "machine_output" | "belt" | "character" }> }>;
   stockpiles_omitted?: number;
   sites?: Array<{ chunk: Position; position: Position; machines: Record<string, number> }>; sites_omitted?: number;
   patches?: Array<{ name: string; amount: number; tiles: number; bbox: { left_top: Position; right_bottom: Position }; centroid: Position }>;

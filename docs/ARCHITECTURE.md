@@ -47,6 +47,11 @@ registered in `scripts/rpc.lua`. The mod owns everything deterministic:
   entity can face come from its prototype (`scripts/directions.lua`), so
   `describe_prototype`, `can_place` and layout dry runs agree with what the
   game builds. Heavy reads run as jobs spread over ticks (`scripts/jobs.lua`).
+  `map_summary` (`scripts/map_summary.lua`) is one: it reads every own
+  entity in the charted chunks into the flow graph and the `include`
+  sections. With an `items` filter and `stockpiles` as its only section it
+  asks the engine for stock holders alone (chests, crafting machines,
+  belts), reads just their contents and skips the factory graph.
 - **Rails and trains.** `scripts/rails.lua` holds the 2.0 rail grid as the
   game was measured to build it: the item and count of each piece, the
   centre parity it snaps to by direction, its two ends, and which piece

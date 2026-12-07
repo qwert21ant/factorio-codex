@@ -3,7 +3,7 @@ export const definitions: Record<string, [string, string]> = {
   "game status": ["connect_status", "Check the game connection, character and current plan queue."],
   "game stop": ["stop", "Stop active work and cancel queued plans and hand crafting."],
   "map nearby": ["observe_local", "Observe nearby entities, resources and character inventory."],
-  "map summary": ["map_summary", "Summarize a surface, optionally including production counters and power."],
+  "map summary": ["map_summary", "Summarize a surface, optionally including stockpiles (only named items with --items), production counters and power."],
   "map explore": ["explore", "Scout toward uncharted terrain."],
   "map render": ["map_render", "Draw a text map of an area, two characters a tile, with axes and a legend."],
   "entity inspect": ["inspect_entity", "Inspect entity state, settings and inventories at exact positions (also a train stop, rail signal, rail or wagon)."],
