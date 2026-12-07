@@ -1,6 +1,6 @@
 {
   "name": "factorio-codex",
-  "version": "0.42.0",
+  "version": "0.43.0",
   "description": "Text-only Factorio companion controlled by Codex through MCP",
   "private": true,
   "type": "module",
