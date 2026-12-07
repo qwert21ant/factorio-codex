@@ -127,6 +127,33 @@ and change nothing:
   dry run check the direction the game will build: asking a steam engine
   for 12 gives 4, with a `direction_warning` (`direction_warnings` in a
   layout) naming the requested and the actual direction.
+- `build layout --check-only true` checks a layout without building. Its
+  answer: `ok`; `anchor` (the given one or the site found); `rotation` (0,
+  the layout as given); `failed` (`{index | connection, code, reason}`,
+  indexes 0-based into `entities` and `connections`); `placed` (each
+  placement and route piece in build order, left out when a placement or
+  route fails); `materials`, the bill (`count`, `carried`, `in_stock`,
+  `short`, `hand_craftable`, ...), which covers the whole layout also when
+  something fails: the failed placements' items and starter items and the
+  routes that were found; `replaces` (`{index, name, x, y, direction,
+  existing: {name, x, y, direction}, change}`): a placement over an own
+  entity the build turns (`rotate`: the same entity facing another way) or,
+  in `mode ghosts`, replaces (`replace`: another of its fast-replace group
+  in its footprint); a hand build fails `BLOCKED` over any other entity; `clears` (how many placements' footprints hold trees or
+  rocks the build mines); `ground_items` (`{index, note}`: stacks lying on a
+  footprint, picked up first); `direction_warnings` (`{index, name,
+  requested, will_face, directions, note}`); `unobtainable` (the
+  `ITEM_UNOBTAINABLE` rows, also in `failed`, checked once every placement
+  fits); `recipe_locked` (recipes not researched yet; not a failure);
+  `rails` (each rail route: `route`, `start`, `direction`, `first_index`,
+  `pieces`, `rails`, `end`);
+  `supply_route_estimate`; and, once everything fits, the survey:
+  `inserters`, `belt_ends`, `unpowered`, `isolated_poles`, `on_ore`,
+  `mixed_ore`, `drill_ore`, `open_fluid_ports`, `belt_joins`, `port_fluids`.
+  `mode ghosts` adds `already` and `needs_planned_tiles` (entity indexes),
+  `tiles` and `missing` (what a platform hub lacks); its `materials` rows
+  are `{item, count, in_hub}`. Only fields with something to say are
+  present.
 
 `power wire --from --to` strings a copper wire between two standing poles,
 also on one network (`build connect --kind power` only routes new poles);

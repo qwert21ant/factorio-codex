@@ -157,6 +157,10 @@ describe("public MCP to Lua DTO mappings", () => {
       ["find_placement", /A pumpjack drops no items: its candidates give fluid_connections/],
       ["blueprint_place", /missing_ghosts lists those with none \{name, x, y, blocked_by, or uncharted: true where the land is not charted\} and missing_ghost_count counts them/],
       ["build_layout", /on_ore, mixed_ore, drill_ore, open_fluid_ports/],
+      ["build_layout", /placed \[\{name, x, y, direction\}\] in build order, absent when a placement or route fails/],
+      ["build_layout", /replaces \[\{index, name, x, y, direction, existing, change\}\]: a placement over an own entity it turns \(rotate\) or, as a ghost, replaces \(replace: another of its fast-replace group\); by hand any other entity there fails BLOCKED/],
+      ["build_layout", /When something fails, the bill covers the whole layout: failed placements and the routes found/],
+      ["build_layout", /clears: the count of footprints with trees or rocks it mines/],
       ["blueprint_place", /drill_ore \(each drill's charted resource amount in its mining area by resource, or yield_percent for an infinite one\)/],
       ["explore", /A charted patch's distance runs from the body to its bbox \(0 inside\)/],
       ["craft_items", /fails MISSING_INGREDIENTS \(missing lists them\) or NOT_HAND_CRAFTABLE/],
@@ -171,9 +175,10 @@ describe("public MCP to Lua DTO mappings", () => {
       const clause = descriptions[tool]!.match(fact)![0];
       expect(clause, tool).not.toMatch(remedy);
     }
-    // The two largest descriptions name their sections instead of cataloguing every field.
+    // The two largest descriptions name their sections instead of cataloguing every field
+    // (build_layout lists its dry run's top-level fields, briefly).
     expect(descriptions.factory_status!.length).toBeLessThan(4_000);
-    expect(descriptions.build_layout!.length).toBeLessThan(3_200);
+    expect(descriptions.build_layout!.length).toBeLessThan(4_000);
     expect(descriptions.factory_status).toMatch(/sections picks parts: lines, problems, power, stock, research, body, patches, logistics .*platforms .*elsewhere .*alerts/);
     expect(descriptions.factory_status).toMatch(/patches: the four nearest resource patches with their outline \(bbox: left_top, right_bottom\), omitted_patches counting the rest/);
   });

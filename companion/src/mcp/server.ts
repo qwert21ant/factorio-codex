@@ -365,13 +365,22 @@ export function registerGameOperations(
     + " hand_craftable with hand_craft_s (at the body's crafting speed, stock first, within four recipe levels), gatherable and"
     + " needs_machine (no hand recipe makes it now); walk_s_lower_bound: straight-line walk from the body to the nearest own"
     + " holder of an item it must fetch.";
-  // build_layout names its report's sections; those it shares with blueprint_place are described there once.
+  // build_layout names every top-level field of its dry run's answer; the
+  // sections it shares with blueprint_place are described there once.
+  const dryAnswer = " Its answer: ok; anchor (given or found); rotation (0: as given); failed [{index (0-based into entities)"
+    + " or connection, code, reason}]; placed [{name, x, y, direction}] in build order, absent when a placement or route"
+    + " fails; replaces [{index, name, x, y, direction, existing, change}]: a placement over an own entity it turns (rotate)"
+    + " or, as a ghost, replaces (replace: another of its fast-replace group); by hand any other entity there fails"
+    + " BLOCKED; clears: the count of footprints with trees or rocks it mines; direction_warnings (index, requested,"
+    + " will_face); unobtainable: the ITEM_UNOBTAINABLE rows, once all fits; rails: the rail routes; mode ghosts adds"
+    + " already, needs_planned_tiles, tiles and missing.";
   const dryReport = " Reports: inserters (picks_from, drops_into: a planned or existing entity, or"
     + " nothing; max_items_per_second, the prototype's upper bound), belt_ends (belts nothing ahead takes from: a run's end, one"
     + " facing a reversed belt or an underground exit's back, an entrance with no exit), unpowered (machines no pole covers),"
     + " isolated_poles (no wire reaches), on_ore, mixed_ore, drill_ore, open_fluid_ports, belt_joins and port_fluids (each as"
     + " blueprint_place's dry run describes it), materials and ground_items. A planned fluid entity that would join two fluids"
     + " already standing through the layout's own pipes fails BLOCKED (would join X and Y pipes)." + billReport
+    + " When something fails, the bill covers the whole layout: failed placements and the routes found."
     + " ground_items: footprint stacks picked up first ({index, note}).";
   // Shared facts of building by hand and of auto_supply.
   const groundNote = " Item stacks lying on a footprint are taken into the inventory first (picked_up: item, count, x, y);"
@@ -638,7 +647,7 @@ export function registerGameOperations(
       return { ...failed, structuredContent: { ...failed.structuredContent, read_status: "failed" } };
     }
   });
-  tools.registerTool("build_layout", { description: `Build a layout given as offsets (dx, dy) from an anchor, or from a site the mod finds (near a point, on a resource, near water): entities with direction, recipe, starting items (insert), mirror, belt_to_ground_type (input|output) for underground belts and settings (inserter filters, splitter priorities, chest limits, set as each is built), plus belt, pipe and power connections. The mod checks every placement, fails with nothing placed when an item cannot be had, fetches or crafts the whole bill before the first placement (what the inventory has no room for, at its step), clears trees and rocks, walks and builds; a placement that fails leaves the rest placed, and one its approach could not reach for where the body stood (BODY_ON_CONVEYOR, START_COLLISION) is retried once after the last. mode ghosts places ghosts instead: orders only, built by construction robots of a roboport network or a worn personal roboport, else by build_ghosts. With platform it marks ghosts on that space platform from an anchor relative to its hub, plus foundation tiles (tiles, tile_rects; each touches foundation), and the hub builds them from its own items; the body stays put. site.near_liquid picks water, lava, heavy-oil or ammoniacal-solution; a dry run may name surface to check another planet or platform.${groundNote}${enclosedNote}${dryRun} supply_route_estimate: per-step shared supply travel bounds. A dry run fails ITEM_UNOBTAINABLE naming an item the body neither carries nor can obtain now; recipe_locked: unresearched recipes, not a failure.${dryReport}`, inputSchema: layoutSchema }, async (p, extra) => {
+  tools.registerTool("build_layout", { description: `Build a layout given as offsets (dx, dy) from an anchor, or from a site the mod finds (near a point, on a resource, near water): entities with direction, recipe, starting items (insert), mirror, belt_to_ground_type (input|output) for underground belts and settings (inserter filters, splitter priorities, chest limits, set as each is built), plus belt, pipe and power connections. The mod checks every placement, fails with nothing placed when an item cannot be had, fetches or crafts the whole bill before the first placement (what the inventory has no room for, at its step), clears trees and rocks, walks and builds; a placement that fails leaves the rest placed, and one its approach could not reach for where the body stood (BODY_ON_CONVEYOR, START_COLLISION) is retried once after the last. mode ghosts places ghosts instead: orders only, built by construction robots of a roboport network or a worn personal roboport, else by build_ghosts. With platform it marks ghosts on that space platform from an anchor relative to its hub, plus foundation tiles (tiles, tile_rects; each touches foundation), and the hub builds them from its own items; the body stays put. site.near_liquid picks water, lava, heavy-oil or ammoniacal-solution; a dry run may name surface to check another planet or platform.${groundNote}${enclosedNote}${dryRun} supply_route_estimate: per-step shared supply travel bounds. A dry run fails ITEM_UNOBTAINABLE naming an item the body neither carries nor can obtain now; recipe_locked: unresearched recipes, not a failure.${dryAnswer}${dryReport}`, inputSchema: layoutSchema }, async (p, extra) => {
     try { return await step("build_layout")(layoutSchema.parse(p), extra?.signal); }
     catch (error) { return failure(error); }
   });
