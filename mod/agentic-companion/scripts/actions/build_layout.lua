@@ -32,7 +32,10 @@
 -- belt's end.
 -- Result: {anchor, placed:[{name,x,y,direction}], failed:[{index|connection,
 -- code, reason}], shortfall?}; indexes are 0-based into entities/connections.
--- A dry run gives its bill as materials (supply.bill). One whose layout fits
+-- A dry run gives its bill as materials (supply.bill), also when a placement
+-- or route fails (the whole layout then, with the routes found), placed only
+-- when every placement and route fits, and replaces: placements over an own
+-- entity the build turns (or, as a ghost, replaces). One whose layout fits
 -- also reports, as data and never as a failure, inserters [{name,x,y,
 -- direction,picks_from,drops_into,max_items_per_second}], belt_ends
 -- [{name,x,y,direction,faces}], unpowered [{name,x,y}], isolated_poles
@@ -468,11 +471,38 @@ end
 
 local function same_spot(a, b) return math.abs(a.x - b.x) < 0.01 and math.abs(a.y - b.y) < 0.01 end
 
+-- The own entities of proto's fast-replace group in the footprint (area)
+-- of a ghost whose check passed, which the game then turns or replaces: one
+-- row each {name, x, y, direction}, at most 4; nil when none or when proto
+-- has no group. One work item.
+local function standing_under(ctx, proto, pos, direction, area)
+  local ok_group, group = pcall(function() return proto.fast_replaceable_group end)
+  if not (ok_group and type(group) == "string" and group ~= "") then return nil end
+  local surface, force = where(ctx)
+  ctx.calls = ctx.calls + 1
+  local found_ok, found = pcall(surface.find_entities_filtered, { area = area, force = force, limit = 4 })
+  local rows
+  for _, e in ipairs(found_ok and type(found) == "table" and found or {}) do
+    local ok, row = pcall(function()
+      if not e.valid or e.type == "entity-ghost" or e.type == "tile-ghost" then return nil end
+      if e.prototype.fast_replaceable_group ~= group then return nil end
+      if e.name == proto.name and same_spot(e.position, pos) and (e.direction or 0) == direction then return nil end
+      return { name = e.name, x = e.position.x, y = e.position.y, direction = e.direction or 0 }
+    end)
+    if ok and row then
+      rows = rows or {}
+      rows[#rows + 1] = row
+    end
+  end
+  return rows
+end
+
 -- Whether a ghost of proto can go at pos: the engine's manual-ghost check;
 -- a footprint over planned foundation tiles (not laid yet) counts as fine
 -- unless an own entity stands in it. The same entity or its ghost already
--- there is "ALREADY". Returns ok, reason, note.
-local function ghost_ground(ctx, proto, pos, direction)
+-- there is "ALREADY". Returns ok, reason, note, standing (with look: the
+-- own entities a passed ghost turns or replaces, standing_under).
+local function ghost_ground(ctx, proto, pos, direction, look)
   local surface, force = where(ctx)
   local area = placement_geometry.footprint(proto, pos, direction)
   if not charted(ctx, placement_geometry.placement_area(proto, pos, direction)) then return false, "the footprint is not charted" end
@@ -493,7 +523,9 @@ local function ghost_ground(ctx, proto, pos, direction)
     local ok, placeable = pcall(surface.can_place_entity, { name = proto.name,
       position = pos, direction = direction, force = force, build_check_type = defines.build_check_type.manual_ghost,
       forced = not ctx.space or nil })
-    if ok and placeable then return true end
+    if ok and placeable then
+      return true, nil, nil, look and standing_under(ctx, proto, pos, direction, area) or nil
+    end
   end
   ctx.calls = ctx.calls + 1
   local found_ok, found = pcall(surface.find_entities_filtered, { area = area, force = force, limit = 9 })
@@ -516,27 +548,41 @@ end
 
 -- Whether proto can stand at pos for this build: placeable now, or only
 -- Codex's body (it steps aside) or trees and rocks (placing mines them) are
--- in the way. Ghosts: ghost_ground. Returns ok, reason, clears, note.
--- With adopt (a layout entity at a given anchor, never a site or route
--- search), the same own entity standing there passes with note "ADOPT":
--- the build takes it as placed and turns it (build.adopt), when it can.
--- Cached per search.
+-- in the way. Ghosts: ghost_ground. Returns ok, reason, clears, note,
+-- standing. With adopt (a layout entity at a given anchor, never a site or
+-- route search), the same own entity standing there passes with note
+-- "ADOPT": the build takes it as placed and turns it (build.adopt), when it
+-- can. standing lists the own entities a passed placement turns or
+-- replaces ({name, x, y, direction} each): the adopted one when it faces
+-- another way, and for a ghost those of its fast-replace group in the
+-- footprint (standing_under); nil when none. Cached per search.
 local function adoptable(e, proto, direction)
   if e.direction == direction or not e.supports_direction then return true end
   local box = proto.collision_box
   return not box or (box.right_bottom.x - box.left_top.x) == (box.right_bottom.y - box.left_top.y)
+end
+-- The adopted entity as a standing row when build.adopt would turn it (it
+-- faces another way than the placement will), else nil.
+local function turned(e, proto, direction)
+  local will_face = directions.resolve(proto, direction) or direction
+  local ok, row = pcall(function()
+    if e.supports_direction and e.direction ~= will_face then
+      return { { name = e.name, x = e.position.x, y = e.position.y, direction = e.direction } }
+    end
+  end)
+  return ok and row or nil
 end
 local function ground(ctx, proto, pos, direction, adopt, end_type)
   if not spend(ctx, 1) then return false, BUDGET_SPENT end
   local key = string.format("%s|%.2f|%.2f|%d|%s|%s", proto.name, pos.x, pos.y, direction,
     tostring(adopt or false), tostring(end_type))
   local hit = ctx.cache[key]
-  if hit then return hit[1], hit[2], hit[3], hit[4] end
+  if hit then return hit[1], hit[2], hit[3], hit[4], hit[5] end
   -- 2 placement checks and a blocker read, plus the own-entity read to adopt
   if not spend(ctx, adopt and not ctx.ghosts and 4 or 3) then return false, BUDGET_SPENT end
   local c = ctx.c
   local area = placement_geometry.footprint(proto, pos, direction)
-  local ok, reason, clears, note
+  local ok, reason, clears, note, standing
   -- A stop, signal or car whose track the layout lays itself cannot pass
   -- the game's check before that track stands: here it needs charted, free
   -- ground (own non-rail entities block it), and the game checks it when it
@@ -565,12 +611,14 @@ local function ground(ctx, proto, pos, direction, adopt, end_type)
     return ok, reason, clears, note
   end
   if ctx.ghosts then
-    ok, reason, note = ghost_ground(ctx, proto, pos, direction)
+    ok, reason, note, standing = ghost_ground(ctx, proto, pos, direction, true)
   elseif not charted(ctx, placement_geometry.placement_area(proto, pos, direction)) then
     ok, reason = false, "the footprint is not charted"
   elseif adopt and (function()
     local e = build.existing(c, proto, pos, direction, end_type)
-    return e and adoptable(e, proto, direction)
+    if not (e and adoptable(e, proto, direction)) then return false end
+    standing = turned(e, proto, direction)
+    return true
   end)() then
     ok, note = true, "ADOPT"
   else
@@ -623,8 +671,8 @@ local function ground(ctx, proto, pos, direction, adopt, end_type)
       end
     end
   end
-  ctx.cache[key] = { ok, reason, clears, note }
-  return ok, reason, clears, note
+  ctx.cache[key] = { ok, reason, clears, note, standing }
+  return ok, reason, clears, note, standing
 end
 
 -- Planned placements of a variant at an anchor.
@@ -866,20 +914,26 @@ local function check(ctx, variant, anchor, all)
     local r = variant.rel[i]
     local e = r.entity
     local position = { x = r.position.x + ox, y = r.position.y + oy }
-    local ok, reason, clears, note
+    local ok, reason, clears, note, standing
     -- What an earlier step of the package will have placed there (a dry run's reserved).
     local earlier = ctx.reserved and reserved_overlap(ctx, e, position, shifted(r, ox, oy).area)
     if earlier then
       ok, reason = false, string.format("overlaps an earlier step's %s at (%s, %s)", earlier.name,
         placement_geometry.exact(earlier.x), placement_geometry.exact(earlier.y))
     else
-      ok, reason, clears, note = ground(ctx, e.proto, position, e.direction, ctx.adopt,
+      ok, reason, clears, note, standing = ground(ctx, e.proto, position, e.direction, ctx.adopt,
         e.proto.type == "underground-belt" and belt_end(e) or nil)
     end
     if ctx.out_of_budget then return result end
     if ok then
       result.passed = result.passed + 1
       if clears then result.clears = result.clears + 1 end
+      -- Own entities standing there that the build turns or replaces.
+      if standing then
+        result.standing = result.standing or {}
+        result.standing[i] = { index = e.index, name = e.proto.name, position = position, direction = e.direction,
+          rows = standing }
+      end
       -- Ghosts: standing already, or waiting for planned foundation.
       if note then
         result.notes = result.notes or {}
@@ -1444,6 +1498,23 @@ local function plan_steps(result)
   end
   local steps = {}
   for _, list in ipairs(ranked) do for _, step in ipairs(list) do steps[#steps + 1] = step end end
+  return steps
+end
+
+-- What a layout that does not fit would take, for its bill: the build's
+-- steps once its placements fit (the routes found so far; a failed
+-- connection has none), else each layout entity's item (failed ones too) with
+-- its starter items. An adopted entity stands already.
+local function bill_steps(result, s)
+  if result.placements then return plan_steps(result) end
+  local variant = s and s.variants and s.variants[math.floor((result.rotation or 0) / 4) + 1]
+  local steps = {}
+  for i, e in ipairs(variant and variant.entities or {}) do
+    local note = result.notes and result.notes[i]
+    local count = select(2, rails.placing(e.proto)) or 1
+    steps[i] = { item = e.item, _count = count > 1 and count or nil, insert = e.insert,
+      _adopt = note and note.note == "ADOPT" or nil }
+  end
   return steps
 end
 
@@ -2860,6 +2931,28 @@ local function direction_warnings(result)
   return rows[1] and rows or nil
 end
 
+-- Placements over an own entity the game turns or replaces (data, never a
+-- failure): {index (0-based into entities), name, x, y, direction (the
+-- placement's), existing {name, x, y, direction}, change "rotate" (the same
+-- entity at the same spot facing another way: the build turns it) or
+-- "replace" (another one of its fast-replace group under a ghost)}, by
+-- index. A hand build never replaces: another entity there fails BLOCKED.
+local function replaces(result)
+  local rows = {}
+  for _, at in pairs(result.standing or {}) do
+    for _, e in ipairs(at.rows) do
+      rows[#rows + 1] = { index = at.index, name = at.name, x = at.position.x, y = at.position.y, direction = at.direction,
+        existing = e, change = e.name == at.name and same_spot(e, at.position) and "rotate" or "replace" }
+    end
+  end
+  table.sort(rows, function(a, b)
+    if a.index ~= b.index then return a.index < b.index end
+    if a.existing.y ~= b.existing.y then return a.existing.y < b.existing.y end
+    return a.existing.x < b.existing.x
+  end)
+  return rows[1] and rows or nil
+end
+
 -- The check_only answer of a ghost layout: what would be ghosted, what
 -- stands already, what waits for planned foundation, and the items.
 local function ghost_report(ctx, result, extra)
@@ -2868,12 +2961,12 @@ local function ghost_report(ctx, result, extra)
   local materials, missing = ghost_materials(ctx, plan)
   local out = { check_only = true, ok = ok, mode = "ghosts", anchor = result.given_anchor or result.anchor,
     platform = platform_row(ctx), surface = ctx.space and ("platform:" .. ctx.space.platform) or nil,
-    hub = ctx.space and ctx.space.hub_position or nil, placed = plan.placed,
+    hub = ctx.space and ctx.space.hub_position or nil, placed = plan.placed[1] and plan.placed or nil,
     tiles = result.foundation and { would_place = #plan.tiles, already = result.foundation.already,
       failed = result.foundation.failed, omitted_failed = result.foundation.omitted_failed } or nil,
     already = noted(result, "ALREADY"), needs_planned_tiles = noted(result, "NEEDS_PLANNED_TILES"),
     failed = result.failed, materials = materials, missing = missing and #missing > 0 and missing or nil,
-    direction_warnings = direction_warnings(result) }
+    direction_warnings = direction_warnings(result), replaces = replaces(result) }
   for k, v in pairs(extra or {}) do out[k] = v end
   return out
 end
@@ -2913,12 +3006,17 @@ local function report(c, result, extra, s)
     out.recipe_locked = s.recipe_locked
     return out
   end
-  local steps = result.placements and #result.failed == 0 and plan_steps(result) or {}
+  local fits = #result.failed == 0
+  local steps = result.placements and fits and plan_steps(result) or {}
   local placed = {}
   for i, step in ipairs(steps) do placed[i] = placed_row(step) end
-  local out = { check_only = true, ok = #result.failed == 0, anchor = result.anchor, rotation = result.rotation,
-    placed = placed, failed = result.failed, materials = materials(c, steps),
-    direction_warnings = direction_warnings(result),
+  -- placed: the build order, only when every placement and route fits
+  -- (omitted, never an empty object, otherwise); the bill covers the whole
+  -- layout either way.
+  local out = { check_only = true, ok = fits, anchor = result.anchor, rotation = result.rotation,
+    placed = placed[1] and placed or nil, failed = result.failed,
+    materials = materials(c, fits and steps or bill_steps(result, s)),
+    direction_warnings = direction_warnings(result), replaces = replaces(result),
     clears = result.clears and result.clears > 0 and result.clears or nil, ground_items = ground_notes(result),
     unobtainable = unobtainable(c, steps),
     -- Recipes not researched yet: facts, never failures of the dry run.

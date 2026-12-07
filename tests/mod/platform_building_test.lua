@@ -581,6 +581,38 @@ check(robots_built.status == "done" and planet_args.surface == body.surface and 
   and planet_args.skip_fog_of_war == true and planet_checks[1].forced == true and robots_built.outcome.missing == nil
   and not L.remote({ mode = "ghosts" }) and walked == walks_before_recipe,
   "ghosts mode on a planet places robot ghosts on the body's surface without walking or items")
+-- A ghost whose check passes over an own entity of its fast-replace group
+-- turns or replaces it: the dry run names each (replaces, data only).
+do
+  local group = { fast_replaceable_group = "inserter" }
+  entities.inserter.fast_replaceable_group = "inserter"
+  local under = {
+    { valid = true, name = "inserter", type = "inserter", position = { x = 100.5, y = 100.5 }, direction = 0, prototype = group },
+    { valid = true, name = "burner-inserter", type = "inserter", position = { x = 102.5, y = 100.5 }, direction = 4, prototype = group },
+    { valid = true, name = "inserter", type = "inserter", position = { x = 104.5, y = 100.5 }, direction = 4, prototype = group } }
+  local reads = 0
+  local saved = body.surface
+  body.surface = mock.surface({ name = "nauvis", valid = true, can_place_entity = function() return true end,
+    find_entities_filtered = function(filter)
+      if filter.limit == 4 then reads = reads + 1 end -- a passed ghost's footprint read
+      local out = {}
+      for _, e in ipairs(under) do
+        if filter.area and e.position.x > filter.area.left_top.x and e.position.x < filter.area.right_bottom.x
+          and e.position.y > filter.area.left_top.y and e.position.y < filter.area.right_bottom.y then out[#out + 1] = e end
+      end
+      return out
+    end })
+  local swapped = jobs.run_now(layout.layout_check_job, { check_only = true, mode = "ghosts", anchor = { x = 100, y = 100 },
+    entities = { { name = "inserter", dx = 0.5, dy = 0.5, direction = 4 }, { name = "inserter", dx = 2.5, dy = 0.5, direction = 4 },
+      { name = "inserter", dx = 4.5, dy = 0.5, direction = 4 } } })
+  local rows = swapped.replaces or {}
+  check(swapped.ok and #rows == 2 and rows[1].index == 0 and rows[1].change == "rotate" and rows[1].existing.direction == 0
+    and rows[1].direction == 4 and rows[2].index == 1 and rows[2].change == "replace"
+    and rows[2].existing.name == "burner-inserter" and reads == 3,
+    "a ghost dry run names the own entities its ghosts turn (rotate) or replace, one read a placement")
+  entities.inserter.fast_replaceable_group = nil
+  body.surface = saved
+end
 
 -- ------------------------------------------------------- blueprint settings
 

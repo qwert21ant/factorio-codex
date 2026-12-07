@@ -540,7 +540,7 @@ blockers = {}
 -- An own belt already standing on a layout tile, facing another way: the
 -- build takes it as placed and turns it, so the check passes it too.
 local standing = { valid = true, name = "transport-belt", type = "transport-belt", force = character.force,
-  position = { x = 30.5, y = 30.5 }, direction = 4 }
+  position = { x = 30.5, y = 30.5 }, direction = 4, supports_direction = true }
 blockers = { standing }
 surface.find_entity = function(name, position)
   if name == standing.name and math.abs(position.x - 30.5) < 0.5 and math.abs(position.y - 30.5) < 0.5 then return standing end
@@ -548,6 +548,33 @@ end
 local adopted = dry({ anchor = { x = 30, y = 30 }, entities = { { name = "transport-belt", dx = 0.5, dy = 0.5, direction = 0 } } })
 check(adopted.ok, "an own entity of the same kind on a layout tile passes the check: the build adopts and turns it")
 check(#adopted.materials == 0, "an adopted entity is not in the bill: it stands already")
+do
+local turn = adopted.replaces and adopted.replaces[1]
+check(turn and #adopted.replaces == 1 and turn.index == 0 and turn.name == "transport-belt" and turn.x == 30.5
+  and turn.y == 30.5 and turn.direction == 0 and turn.change == "rotate" and turn.existing.name == "transport-belt"
+  and turn.existing.direction == 4 and turn.existing.x == 30.5 and turn.existing.y == 30.5,
+  "a planned belt over an own belt facing another way is a replaces row (change rotate): the build turns it")
+local kept = dry({ anchor = { x = 30, y = 30 }, entities = { { name = "transport-belt", dx = 0.5, dy = 0.5, direction = 4 } } })
+check(kept.ok and kept.replaces == nil and #kept.placed == 1, "an own belt facing the planned way is no replaces row")
+-- A layout that does not fit still bills all it would take: the failed
+-- placements' items and starter items too, never the adopted belt; placed
+-- is left out, never an empty object (trial: an empty placed and bill hid
+-- that splitters were short).
+blockers = { standing, { valid = true, name = "stone-wall", type = "wall", position = { x = 32.5, y = 30.5 } } }
+local blocked = dry({ anchor = { x = 30, y = 30 }, entities = { { name = "transport-belt", dx = 0.5, dy = 0.5, direction = 0 },
+  { name = "iron-chest", dx = 2.5, dy = 0.5 }, { name = "stone-furnace", dx = 5, dy = 1, insert = { coal = 4 } } } })
+local blocked_bill = {}
+for _, row in ipairs(blocked.materials or {}) do blocked_bill[row.item] = row end
+local chest_row = blocked_bill["iron-chest"]
+check(not blocked.ok and blocked.failed[1].code == "BLOCKED" and blocked.failed[1].index == 1 and #blocked.failed == 1
+  and blocked.placed == nil and chest_row and chest_row.count == 1
+  and chest_row.short == chest_row.count - chest_row.carried - chest_row.in_stock
+  and blocked_bill["stone-furnace"] and blocked_bill["stone-furnace"].count == 1 and blocked_bill.coal
+  and blocked_bill.coal.count == 4 and blocked_bill["transport-belt"] == nil and #blocked.materials == 3,
+  "a failed dry run bills the whole layout (the blocked chest too, with short), placed omitted")
+check(blocked.replaces and blocked.replaces[1].index == 0 and blocked.replaces[1].change == "rotate",
+  "replaces is reported beside a failed placement")
+end
 -- Only a layout at a given anchor adopts: a site search never lands on what
 -- already stands there, so a second layout is not reported on top of the first.
 local sited = dry({ site = { near = { x = 30.5, y = 30.5 } }, entities = { { name = "transport-belt", dx = 0.5, dy = 0.5, direction = 0 } } })
@@ -1163,6 +1190,20 @@ local walled_route = dry({ anchor = { x = 300, y = 300 }, entities = {
 check(not walled_route.ok and walled_route.failed[1].code == "ROUTE_BLOCKED" and walled_route.failed[1].connection == 0
   and walled_route.failed[1].reason:match("walled in") and engine.can_place <= per_tick_engine,
   string.format("a walled-in route fails as ROUTE_BLOCKED within one tick's work (%d placement checks)", engine.can_place))
+check(walled_route.placed == nil and #walled_route.materials == 1 and walled_route.materials[1].item == "wooden-chest"
+  and walled_route.materials[1].count == 6, "a dry run whose route fails bills its placements, placed omitted")
+-- The routes found are billed beside the placements; a failed one is not.
+do
+local half_routed = dry({ anchor = { x = 380, y = 300 }, entities = {
+  { name = "wooden-chest", dx = 0.5, dy = 0.5 }, { name = "wooden-chest", dx = 8.5, dy = 0.5 } },
+  connections = { { kind = "belt", prototype = "transport-belt", from = { dx = 0.5, dy = 0.5 }, to = { dx = 8.5, dy = 0.5 } },
+    { kind = "power", prototype = "small-electric-pole", from = { dx = 0.5, dy = 0.5 }, to = { dx = 10.5, dy = 0.5 } } } })
+local half_bill = {}
+for _, row in ipairs(half_routed.materials or {}) do half_bill[row.item] = row.count end
+check(not half_routed.ok and #half_routed.failed == 1 and half_routed.failed[1].connection == 1 and half_routed.placed == nil
+  and half_bill["wooden-chest"] == 2 and (half_bill["transport-belt"] or 0) >= 7 and half_bill["small-electric-pole"] == nil,
+  "a dry run whose second route fails bills the placements and the first route's belts")
+end
 engine.can_place = 0
 -- A power connection whose end pole has no room is typed too, with the pole position.
 local pole_walled = dry({ anchor = { x = 340, y = 300 }, entities = { { name = "wooden-chest", dx = 0.5, dy = 0.5 } },
