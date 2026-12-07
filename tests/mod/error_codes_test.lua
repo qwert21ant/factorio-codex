@@ -308,6 +308,16 @@ do
   supply.hand_craft = hand_craft
   check(billed.hand_craft == bill and #asked == 1 and asked[1].name == "gear" and asked[1].count == 19
     and none.hand_craft == nil, "queue_plan returns the plan's hand-craft bill, and none when it is empty")
+  local warnings = supply.take_only_warnings
+  supply.take_only_warnings = function(_, steps) return { { step = 1, code = "TAKE_ONLY_SHORT", item = steps[1].item } } end
+  local warned = tasks.queue_plan({ steps = { { action = "get_items", item = "gear", count = 1, craft = false } } })
+  tasks.cancel({ plan_id = warned.plan_id, origin = "test/error-codes" })
+  supply.take_only_warnings = function() return {} end
+  local quiet = tasks.queue_plan({ steps = { { action = "get_items", item = "gear", count = 1 } } })
+  tasks.cancel({ plan_id = quiet.plan_id, origin = "test/error-codes" })
+  supply.take_only_warnings = warnings
+  check(warned.warnings and warned.warnings[1].code == "TAKE_ONLY_SHORT" and quiet.warnings == nil,
+    "queue_plan returns its warnings, and none when there are none")
 end
 
 tasks.set_observer(function() error("the observer broke") end)

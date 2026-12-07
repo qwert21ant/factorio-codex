@@ -40,8 +40,10 @@
 -- destroyed, the newest two of journal.lua's loss ring, killed_by naming
 -- what killed it when the game says). `alerts` sums up the game's own
 -- alerts for the Codex player on that surface (LuaPlayer.get_alerts), one
--- row per alert type; absent without any, alerts_unavailable says why they
--- could not be read. `trial` (benchmark.lua) is the benchmark clock and live
+-- row per alert type, and train_no_path and train_out_of_fuel from the
+-- force's trains when the game gives none (a server-owned body has no
+-- player); absent without any, alerts_unavailable says why the game's could
+-- not be read. `trial` (benchmark.lua) is the benchmark clock and live
 -- score, present only while a benchmark exists.
 local companion = require("scripts.companion")
 local surfaces = require("scripts.surfaces")
@@ -324,45 +326,58 @@ end
 -- The game's alerts on a surface for the Codex player, by type in this
 -- order (custom alerts of other mods are left out), at most MAX_ALERTS
 -- rows {type, count, name, position}: how many there are and the newest
--- one's entity and position. Returns rows, omitted, or nil, nil and the
--- reason they could not be read. One get_alerts call; its alerts are charged as
--- read work.
+-- one's entity and position. Returns rows, omitted, and the reason the
+-- game's alerts could not be read. One get_alerts call; its alerts are
+-- charged as read work. A server-owned body has no player and so no game
+-- alerts: train_no_path and train_out_of_fuel then come from the force's
+-- trains (trains.alerts), as do they whenever the game gives none.
 local ALERT_TYPES = { "entity_destroyed", "no_storage", "no_platform_storage", "no_roboport_storage",
   "no_material_for_construction", "not_enough_construction_robots", "not_enough_repair_packs", "pipeline_overextended",
   "train_out_of_fuel", "train_no_path", "unclaimed_cargo", "collector_path_blocked", "platform_tile_building_blocked",
   "turret_out_of_ammo", "entity_under_attack", "turret_fire" }
 local MAX_ALERTS = 3
-local function alerts_section(body, surface)
-  -- A read needs the present body, so its connected player: never absent.
+local function game_alerts(body, surface)
+  -- A read needs the present body; a server-owned one has no player.
   local player = body and body.player
-  if not player then return nil end
+  if not player then return {} end
   local ok, all = pcall(function() return player.get_alerts({ surface = surface }) end)
-  if not ok then return nil, nil, errors.plain(all):sub(1, 160) end
+  if not ok then return {}, errors.plain(all):sub(1, 160) end
   local by_type = type(all) == "table" and all[surface.index] or {}
-  local rows, omitted, work = {}, 0, 0
+  local found, work = {}, 0
   for _, name in ipairs(ALERT_TYPES) do
     local id = defines.alert_type and defines.alert_type[name]
     local list = id ~= nil and by_type[id] or nil
     if type(list) == "table" and #list > 0 then
       work = work + #list
-      if #rows < MAX_ALERTS then
-        local newest = list[1]
-        for _, alert in ipairs(list) do if (alert.tick or 0) > (newest.tick or 0) then newest = alert end end
-        local read, entity_name, position = pcall(function()
-          local target = newest.target
-          local entity = target and target.valid and target or nil
-          return entity and entity.name or newest.prototype and newest.prototype.name,
-            newest.position or entity and entity.position
-        end)
-        rows[#rows + 1] = { type = name, count = #list, name = read and entity_name or nil,
-          position = read and position and xy(position) or nil }
-      else
-        omitted = omitted + 1
-      end
+      local newest = list[1]
+      for _, alert in ipairs(list) do if (alert.tick or 0) > (newest.tick or 0) then newest = alert end end
+      local read, entity_name, position = pcall(function()
+        local target = newest.target
+        local entity = target and target.valid and target or nil
+        return entity and entity.name or newest.prototype and newest.prototype.name,
+          newest.position or entity and entity.position
+      end)
+      found[name] = { type = name, count = #list, name = read and entity_name or nil,
+        position = read and position and xy(position) or nil }
     end
   end
   jobs.charge(work)
-  return rows, omitted
+  return found
+end
+local function alerts_section(body, surface, force)
+  local found, reason = game_alerts(body, surface)
+  local ok, from_trains, reads = pcall(trains.alerts, surface, force)
+  if ok then
+    jobs.charge(reads or 0)
+    for name, row in pairs(from_trains) do if not found[name] then found[name] = row end end
+  end
+  local rows, omitted = {}, 0
+  for _, name in ipairs(ALERT_TYPES) do
+    if found[name] then
+      if #rows < MAX_ALERTS then rows[#rows + 1] = found[name] else omitted = omitted + 1 end
+    end
+  end
+  return rows, omitted, reason
 end
 
 -- The space locations the force has unlocked (a handful of reads); nil
@@ -749,7 +764,7 @@ function M.factory_status(params)
     if #rows > 0 then result.elsewhere, result.omitted_elsewhere = rows, omitted > 0 and omitted or nil end
   end
   if due("alerts") then
-    local rows, omitted, reason = alerts_section(body, target.surface)
+    local rows, omitted, reason = alerts_section(body, target.surface, target.force)
     if rows and #rows > 0 then result.alerts, result.omitted_alerts = rows, omitted > 0 and omitted or nil end
     result.alerts_unavailable = reason
   end

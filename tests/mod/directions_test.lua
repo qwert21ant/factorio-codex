@@ -46,12 +46,15 @@ local rail = proto({ name = "straight-rail", type = "straight-rail", supports_di
   flags = { ["building-direction-8-way"] = true } })
 local unturnable = proto({ name = "lamp", type = "lamp", supports_direction = true, flags = { ["not-rotatable"] = true } })
 local tank = proto({ name = "storage-tank", type = "storage-tank", supports_direction = true })
+local underground = proto({ name = "underground-belt", type = "underground-belt", supports_direction = true,
+  max_underground_distance = 5, belt_speed = 0.03125 })
 _G.prototypes = { item = {
   ["steam-engine"] = { name = "steam-engine", stack_size = 10, place_result = engine },
   boiler = { name = "boiler", stack_size = 50, place_result = boiler },
   ["iron-chest"] = { name = "iron-chest", stack_size = 50, place_result = chest },
   ["electric-furnace"] = { name = "electric-furnace", stack_size = 50, place_result = furnace },
   inserter = { name = "inserter", stack_size = 50, place_result = inserter },
+  ["underground-belt"] = { name = "underground-belt", stack_size = 50, place_result = underground },
 }, entity = { ["steam-engine"] = engine, boiler = boiler, ["iron-chest"] = chest, ["electric-furnace"] = furnace,
   inserter = inserter }, recipe = {} }
 
@@ -89,6 +92,10 @@ check(same(described["iron-chest"].directions, { 0 }) and described["iron-chest"
   and described["electric-furnace"].slots.source == 1 and described["electric-furnace"].slots.result == 1
   and described["electric-furnace"].slots.modules == 2 and described["iron-chest"].fluid_ports == nil,
   "slots by role: a chest's, a furnace's source, result and modules")
+local tunnel = spatial.describe_prototype({ names = { "underground-belt" } })["underground-belt"]
+check(tunnel.max_underground_distance == 5 and tunnel.belt_speed == 0.03125
+  and described["iron-chest"].max_underground_distance == nil,
+  "an underground belt gives its entrance-to-exit reach")
 
 local placed = spatial.can_place({ placements = {
   { item = "steam-engine", position = { x = 10.5, y = 10.5 }, direction = 12 },

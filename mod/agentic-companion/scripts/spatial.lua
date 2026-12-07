@@ -20,7 +20,7 @@ local rails = require("scripts.rails")
 local M = {}
 
 local SCAN_DEFAULT_RADIUS = 15
-local SCAN_MIN_RADIUS = 5
+local SCAN_MIN_RADIUS = 1
 local SCAN_MAX_RADIUS = 30
 -- A full observation paints a grid: its work grows with the square of the
 -- radius, so it stops at 20 (requested_radius says when it was asked more).
@@ -673,7 +673,7 @@ local function observe_step(S, budget)
   return nil
 end
 
--- observe_local {radius? (5-30, default 15; full at most 20), detail?
+-- observe_local {radius? (1-30, default 15; full at most 20), detail?
 -- (compact | full)}: the job definition (jobs.lua registers it).
 M.observe_job = { start = observe_start, step = observe_step, truncated = observe_truncated }
 
@@ -1211,11 +1211,19 @@ local function describe_entity(ent, item_name, force)
     local offset = vec_xy(v)
     if offset then out.inserter_drop_offset = offset end
   end
-  -- An upper bound with the force's stack bonus now (inserter_rate.lua).
+  -- An upper bound with the force's stack bonus now (inserter_rate.lua),
+  -- and the hand size it counts (items a swing, research bonus included).
   out.max_items_per_second = inserter_rate.max_items_per_second(ent, force)
+  if out.max_items_per_second then out.hand_size = inserter_rate.hand_size(ent, force) end
 
   ok, v = pcall(function() return ent.belt_speed end)
   if ok and type(v) == "number" then out.belt_speed = v end
+  -- An underground belt: the most tiles from its entrance to its exit (5:
+  -- four tiles between them). Underground pipes give theirs per fluid port.
+  if ent.type == "underground-belt" then
+    ok, v = pcall(function() return ent.max_underground_distance end)
+    if ok and type(v) == "number" then out.max_underground_distance = v end
+  end
 
   -- The directions it can face (directions.lua) and its slots, item stack
   -- and fluid ports, as the prototype gives them.

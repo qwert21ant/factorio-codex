@@ -113,6 +113,28 @@ local absent = inspect.inspect({ targets = { entity.position } })
 check(absent.entities[1].error:match("call observe_local first") ~= nil
   and absent.entities[1].error:match("look_around") == nil,
   "missing-entity guidance names only the public observe_local tool")
+
+-- A position nothing stands on names the nearest entity instead of reading
+-- it; a footprint holds every tile of a bigger machine.
+entity.valid = true
+local accepted_find = surface.find_entities_filtered
+surface.find_entities_filtered = function() return { found_entity } end
+entity.position = { x = -120.5, y = -152.5 }
+entity.bounding_box = { left_top = { x = -120.85, y = -152.85 }, right_bottom = { x = -120.15, y = -152.15 } }
+body.position = { x = -118, y = -150 }
+local beside = inspect.inspect({ targets = { { x = -120.5, y = -153.5 } } })
+check(beside.entities[1].error ~= nil and beside.entities[1].name == nil
+  and beside.entities[1].error:match("nothing stands at %(%-120.5, %-153.5%)") ~= nil
+  and beside.entities[1].error:match("stone%-furnace at %(%-120.5, %-152.5%)") ~= nil,
+  "an empty position beside an entity is reported empty, naming the neighbour")
+local on_it = inspect.inspect({ targets = { { x = -120.5, y = -152.5 } } })
+check(on_it.entities[1].name == "stone-furnace", "the position an entity stands on still reads it")
+entity.position = { x = -119.5, y = -151.5 }
+entity.bounding_box = { left_top = { x = -120.7, y = -152.7 }, right_bottom = { x = -118.3, y = -150.3 } }
+local corner = inspect.inspect({ targets = { { x = -120.5, y = -152.5 } } })
+check(corner.entities[1].name == "stone-furnace", "any tile of a bigger entity's footprint reads it")
+entity.bounding_box, body.position, entity.position = nil, { x = 0, y = 0 }, { x = 1, y = 0 }
+surface.find_entities_filtered = accepted_find
 entity.valid = true
 
 local pickup = mock.entity({ valid = true, name = "transport-belt", type = "transport-belt", position = { x = 0.5, y = -1.5 } })

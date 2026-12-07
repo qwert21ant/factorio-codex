@@ -397,6 +397,37 @@ function M.on_nth_fuel()
   d.fuel_cursor = (d.fuel_cursor + math.min(n, M.FUEL_CHECK_TRAINS)) % n
 end
 
+-- The train alerts a player would see, from the force's trains on a
+-- surface: train_no_path (state no_path) and train_out_of_fuel (standing in
+-- automatic mode with every locomotive dry, as the fuel check last saw it),
+-- as factory_status alert rows {type, count, name, position} keyed by type
+-- (position and name of the first such train's front car), and the trains
+-- read. At most MAX_ALERT_TRAINS trains are read.
+M.MAX_ALERT_TRAINS = 64
+function M.alerts(surface, force)
+  local out = {}
+  local list = read(function() return game.train_manager.get_trains({ force = force, surface = surface }) end) or {}
+  local d = data()
+  local no_path = defines.train_state and defines.train_state.no_path
+  local n = math.min(#list, M.MAX_ALERT_TRAINS)
+  for i = 1, n do
+    local train = list[i]
+    local kind
+    if no_path ~= nil and read(function() return train.state end) == no_path then kind = "train_no_path"
+    elseif d.fuel[train.id] then kind = "train_out_of_fuel" end
+    if kind then
+      local row = out[kind]
+      if not row then
+        local front = read(function() return train.front_stock end)
+        row = { type = kind, count = 0, name = front and front.name, position = front and xy(front.position) }
+        out[kind] = row
+      end
+      row.count = row.count + 1
+    end
+  end
+  return out, n
+end
+
 -- The ring's rows oldest first.
 local function rows_oldest_first()
   local d = data()

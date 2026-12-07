@@ -1223,6 +1223,19 @@ check(stone.gatherable.stone == 3 and stone.needs_machine == nil and uranium.nee
   and uranium.gatherable == nil, "nature's items are gatherable; one that needs a fluid to mine needs a machine")
 check(plate.walk_s_lower_bound == 0.5 and gear.walk_s_lower_bound == nil and stone.walk_s_lower_bound == nil,
   "walk_s_lower_bound: straight line to the nearest holder at running speed, only for an item to fetch from stock")
+
+-- queue_plan's warning: get_items with craft false beyond what is carried
+-- and stocked (summed over such steps for the item) can only come off belts.
+do
+local warned = supply.take_only_warnings(body, {
+  { action = "get_items", item = "iron-plate", count = 5, craft = false },
+  { action = "get_items", item = "iron-plate", count = 5, craft = false },
+  { action = "get_items", item = "iron-gear-wheel", count = 9 },
+  { action = "walk_to", x = 0, y = 0 } })
+check(#warned == 1 and warned[1].step == 2 and warned[1].code == "TAKE_ONLY_SHORT" and warned[1].asked == 10
+  and warned[1].in_stock == 8 and warned[1].carried == 0 and warned[1].warning:find("craft true", 1, true) ~= nil,
+  "a take-only fetch beyond carried and stocked counts is warned at its step; one that may hand-craft is not")
+end
 ;(function()
   local old_reach = body.reach_distance
   body.reach_distance = 2

@@ -1,5 +1,7 @@
--- inspect: detailed view of an entity at an exact local map position
--- (1.5-tile search, non-characters preferred). Beyond the local radius it
+-- inspect: detailed view of an entity at an exact local map position: one
+-- whose tile footprint holds the position (buildings before resources), or a
+-- character within 1.5 tiles. A position no entity stands on is an error
+-- that names the nearest one within 1.5 tiles, never that entity's read. Beyond the local radius it
 -- reads only own-force entities in charted chunks and marks them remote.
 -- inspect {surface?} reads another surface the same way: there everything is
 -- remote (no body stands there). Heated machines add temperature and frozen.
@@ -111,6 +113,26 @@ local function collect_fluids(e, out)
   if fluids then out.fluids = fluids end
 end
 
+-- Whether e's footprint, its bounding box widened to whole tiles, holds p.
+-- An entity without a readable box covers only its own position's tile.
+local function covers(e, p)
+  local ok, box = pcall(function() return e.bounding_box end)
+  local lt, rb = ok and type(box) == "table" and (box.left_top or box[1]), ok and type(box) == "table" and (box.right_bottom or box[2])
+  local x1, y1 = lt and tonumber(lt.x or lt[1]), lt and tonumber(lt.y or lt[2])
+  local x2, y2 = rb and tonumber(rb.x or rb[1]), rb and tonumber(rb.y or rb[2])
+  if not (x1 and y1 and x2 and y2) then
+    return math.floor(e.position.x) == math.floor(p.x) and math.floor(e.position.y) == math.floor(p.y)
+  end
+  return p.x >= math.floor(x1) and p.x < math.ceil(x2) and p.y >= math.floor(y1) and p.y < math.ceil(y2)
+end
+
+local function nothing_at(target, near)
+  local where = string.format("(%s, %s)", round2(target.x), round2(target.y))
+  if not near then return "nothing stands at " .. where .. " — check the position or call observe_local first" end
+  return string.format("nothing stands at %s; the nearest entity is %s at (%s, %s): inspect that position for it",
+    where, near.name, round2(near.position.x), round2(near.position.y))
+end
+
 local function locate(pos, c)
   if type(pos) ~= "table" or tonumber(pos.x) == nil or tonumber(pos.y) == nil then
     error("inspect targets must contain {x, y}")
@@ -131,28 +153,35 @@ local function locate(pos, c)
       return surfaces.charted(c.force, surface, math.floor(position.x / 32), math.floor(position.y / 32), platform)
     end
     if not is_charted(target) then error(refusal) end
-    local best, best_d = nil, math.huge
+    local best, best_d, near, near_d = nil, math.huge, nil, math.huge
     for _, e in ipairs(surface.find_entities_filtered({ position = target, radius = SEARCH_RADIUS, force = c.force })) do
       if e.valid and e.force == c.force and e.type ~= "character" and not ROCKET_TYPES[e.type]
         and is_charted(e.position) then
         local d = distance(e.position, target)
-        if d < best_d then best, best_d = e, d end
+        if covers(e, target) then
+          if d < best_d then best, best_d = e, d end
+        elseif d < near_d then near, near_d = e, d end
       end
     end
-    if not best then error(refusal) end
+    if not best then error(near and nothing_at(target, near) or refusal) end
     return best, true
   end
 
   -- Preference order: buildings/machines > resources > characters. A chest
   -- standing on an ore tile must resolve to the chest, not the ore under it.
+  -- A character stands anywhere on its tile and moves: it is found within
+  -- the search radius. Anything else must stand on the position.
   local best, best_d = nil, math.huge
   local best_res, best_res_d = nil, math.huge
   local best_char, best_char_d = nil, math.huge
+  local near, near_d = nil, math.huge
   for _, e in ipairs(surface.find_entities_filtered({ position = target, radius = SEARCH_RADIUS })) do
     if e.valid and not ROCKET_TYPES[e.type] then
       local d = distance(e.position, target)
       if e.type == "character" then
         if d < best_char_d then best_char, best_char_d = e, d end
+      elseif not covers(e, target) then
+        if d < near_d then near, near_d = e, d end
       elseif e.type == "resource" then
         if d < best_res_d then best_res, best_res_d = e, d end
       elseif d < best_d then
@@ -161,11 +190,7 @@ local function locate(pos, c)
     end
   end
   local entity = best or best_res or best_char
-  if not entity then
-    error(string.format(
-      "nothing to inspect within %.1f tiles of (%.1f, %.1f) — check the position or call observe_local first",
-      SEARCH_RADIUS, target.x, target.y))
-  end
+  if not entity then error(nothing_at(target, near)) end
   return entity
 end
 

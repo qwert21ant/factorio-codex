@@ -884,6 +884,34 @@ function M.route_estimate_step(state, budget)
   if state.cursor > #state.steps then return state.out end
 end
 
+-- What queue_plan warns of before a plan runs: each get_items step with
+-- craft false that asks (with the earlier such steps for the same item)
+-- for more than the body carries and own holders (chests and crafting
+-- outputs, registry.stock_totals) stock. The rest could only come off a
+-- belt, and a belt carries it out of reach of a body standing on it, so the
+-- step likely ends SUPPLY_SHORTFALL. Arithmetic from current counts, nothing
+-- reserved; a step the plan's own earlier steps feed is warned all the same.
+function M.take_only_warnings(c, steps)
+  local out, asked = {}, {}
+  for i, step in ipairs(steps) do
+    if type(step) == "table" and step.action == "get_items" and step.craft == false and type(step.item) == "string" then
+      local name, count = step.item, math.max(1, math.floor(tonumber(step.count) or 1))
+      asked[name] = (asked[name] or 0) + count
+      local held = have(c, name)
+      local ok, totals = pcall(registry.stock_totals, { name })
+      local stock = ok and totals[name] or 0
+      if asked[name] > held + stock then
+        out[#out + 1] = { step = i, code = "TAKE_ONLY_SHORT", item = name, asked = asked[name], carried = held,
+          in_stock = stock, warning = string.format("step %d: get_items %s with craft false asks for %d, but the body "
+            .. "carries %d and chests and machine outputs hold %d; the rest can only come off a belt, which the body "
+            .. "often cannot pick up (SUPPLY_SHORTFALL): take it from a chest, or let it hand-craft (craft true)",
+            i, name, asked[name], held, stock) }
+      end
+    end
+  end
+  return out
+end
+
 -- The hand-craft part of the bill for wants: {total_s, items = the bill
 -- rows with hand_craft_s above 0}, or nil when no hand-crafting is needed.
 function M.hand_craft(c, wants)

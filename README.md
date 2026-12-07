@@ -82,8 +82,25 @@ options use kebab-case. String lists accept comma-separated values, and
 nested input accepts JSON. Any command accepts `--input FILE` or
 `--input -` (stdin). Successful calls print JSON on stdout. Errors are
 compact by default; `--full` includes the server's diagnostic. Waiting on
-a plan from a fresh process uses the same ID. A failed, partial or cancelled
-plan exits with 2 from `plan wait`; request and argument errors exit with 1.
+a plan from a fresh process uses the same ID. `plan wait` prints the same
+answer as `plan status`, outcomes included, wherever stdout goes. A failed,
+partial or cancelled plan exits with 2 from `plan wait`; request and
+argument errors exit with 1. Option help gives array and number limits
+(`--names <string[]> (at most 10)`).
+
+Directions are `defines.direction` numbers: 16 ways, 0 north, 4 east, 8
+south, 12 west, odd and even values between them for rails and signals.
+The CLI also takes the compass names `N`, `NNE`, `NE`, `ENE`, `E`, ... `NNW`
+(any case) for `--direction`, `--directions` and every `direction` and
+`directions` inside JSON input or a plan file, and prints `direction_name`
+beside every numeric `direction` in its JSON answers. The tools and the mod
+keep the numbers.
+
+`plan submit` answers with `needs`, `hand_craft` and, when a step is likely
+to fall short before it runs, `warnings`: `TAKE_ONLY_SHORT` marks a
+`get_items` with `craft: false` asking for more than the body carries and
+chests and machine outputs hold; the rest could only come off a belt, which
+a body standing on it often cannot pick up (`SUPPLY_SHORTFALL`).
 
 These reads answer layout questions in one call, from charted land only,
 and change nothing:
@@ -123,7 +140,10 @@ and change nothing:
   networks; no polling is needed.
 - `catalog describe` gives an entity's `directions` (`[0, 4]` for a steam
   engine, `[0]` for a chest), `slots` by role, its item's `stack_size` and
-  its `fluid_ports` facing north. `build check` and a `build layout`
+  its `fluid_ports` facing north; an underground belt its
+  `max_underground_distance` (5: four tiles between entrance and exit), an
+  inserter its `max_items_per_second` and `hand_size` with the research
+  bonus now. It takes at most 10 names a call. `build check` and a `build layout`
   dry run check the direction the game will build: asking a steam engine
   for 12 gives 4, with a `direction_warning` (`direction_warnings` in a
   layout) naming the requested and the actual direction.
@@ -646,7 +666,7 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | Tool | Surface | Purpose |
 | --- | --- | --- |
 | `connect_status` | both | config, RCON, mod and protocol check; binds the `Codex` player |
-| `factory_status` | both | the single routine read: lines, problems, power by source with `add_to_cover` (steam and solar) and, short of power, `supply_states` (the generating lines on that network), stock, research, body (state, surface, health), patches with their `bbox` outline (mined ones with `minutes_left` and `remaining_fraction`, crude oil with `yield_percent`), one line per space platform, `elsewhere` (one line per other surface with buildings), `unlocked_locations`, `destroyed` problem rows for own buildings lost, the game's own `alerts` by type; `surface`, `since_tick`, `sections` (only the parts named; `logistics`, the robot networks, only when named) |
+| `factory_status` | both | the single routine read: lines, problems, power by source with `add_to_cover` (steam and solar) and, short of power, `supply_states` (the generating lines on that network), stock, research, body (state, surface, health), patches with their `bbox` outline (mined ones with `minutes_left` and `remaining_fraction`, crude oil with `yield_percent`), one line per space platform, `elsewhere` (one line per other surface with buildings), `unlocked_locations`, `destroyed` problem rows for own buildings lost, the game's own `alerts` by type (`train_no_path` and `train_out_of_fuel` from the trains themselves when the game gives none: a server-owned body has no player alerts); `surface`, `since_tick`, `sections` (only the parts named; `logistics`, the robot networks, only when named) |
 | `next_event` | both | waits up to 25 s for `plan_ended` (with the plan's outcomes and inventory change; `repeat` on a code that keeps ending the same step, `recent_draws` on `SUPPLY_SHORTFALL`), `research_finished`, `queue_empty`, `new_problem`, `watch_fired`, `entities_lost`, `package_failed`, `orders_changed`, `human_hold_started`/`ended`, `rocket_ready`, `rocket_launch_ordered`, `rocket_launched`, `cargo_delivered`, `platform_state_changed`, `platform_arrived`, `travel_phase`, `body_surface_changed`, `train_stopped` (a train with no path, a full destination or no fuel), or `timeout` |
 | `activity_log` | both | recent plan outcomes with `source` (`pilot`, `upkeep`, `package:<id>`), cancels with their `origin`, blueprint changes, and package statuses (with `footprint_changed`); `changes` reads the change journal of who built, removed, rotated or changed what |
 | `build_layout` | both (read-only: dry run) | build a layout of offsets from an `anchor` or a found `site`, with recipes, starting items, settings and belt/pipe/power connections; `mode: ghosts` for robots; `platform` marks ghosts and foundation tiles on a space platform for its hub to build; a dry run also reports, as data, inserters, belt ends, unpowered machines, isolated poles, `on_ore` (non-drill buildings over ore), `mixed_ore` (drills whose area holds another resource), `open_fluid_ports` (fluid connections that meet nothing) and `port_fluids` (each fluid-recipe crafter port's recipe fluid and what its system carries) |
@@ -657,7 +677,7 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | `set_watch`, `clear_watch` | both | up to 16 watches per role on a force production rate, consumption above production, or a line's rate; one fires once as `watch_fired` in `next_event` when crossed and re-arms after 60 s at least 10% clear |
 | `platform_status` | both | space platforms: state, location, trip, speed, schedule, hub slots and requests; `detail: full` for one platform adds foundation, hub contents, entities, thrusters and turrets by name (with ammo), damage, losses since the last departure and `ghosts.missing` |
 | `map_summary` | both | full flow graph of the charted factory on one surface (`surface`; `"all"` sums flows); `include` adds `stockpiles`, `sites`, `patches`, `power`, `problems`, `flows_all` |
-| `observe_local`, `inspect_entity` | both | nearby entities and exact entity state with settings, temperature and `frozen`, up to 64 positions (own entities anywhere charted; `surface` on `inspect_entity`), or an `area` of at most 64 x 64 charted tiles listing own entities as compact rows (an underground belt with `belt_to_ground_type`); belts give `lanes` and `lane_mix`, inserters `holding`, and `trace: up\|down` walks belt lanes to their sources over own belts in charted chunks |
+| `observe_local`, `inspect_entity` | both | nearby entities (`radius` 1-30; `character.inventory` is what the body carries) and exact entity state with settings, temperature and `frozen`, up to 64 positions (the entity whose footprint holds the position; an empty position is an error naming the nearest entity) (own entities anywhere charted; `surface` on `inspect_entity`), or an `area` of at most 64 x 64 charted tiles listing own entities as compact rows (an underground belt with `belt_to_ground_type`); belts give `lanes` and `lane_mix`, inserters `holding`, and `trace: up\|down` walks belt lanes to their sources over own belts in charted chunks |
 | `belt_graph` | both | the belt system around a belt as a graph: segments, turns, underground pairs, splitters (priorities, filter), loaders with lane contents; edges with lane mapping and splitter sides; sources, consumers, ends, unwalked neighbours, chart exits; `direction: up\|down\|both`, up to 1,000 belts |
 | `power_graph`, `power_removal` | both | poles in an area or at positions with every copper wire (the far pole's name and position, inside or outside), boundary poles, networks (generators, accumulators, consumers); `power_removal` is a dry run listing cut-off poles and consumers that would lose power |
 | `rail_route` | both | the rail pieces a route takes from a start point and heading through straight runs, points ahead and 22.5-degree-multiple turns: positions on the rail grid, directions, rails per piece, the end to chain from, the bill; arithmetic only |

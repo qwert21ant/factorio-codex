@@ -137,6 +137,18 @@ for _, r in ipairs(trains.history({ train = 21, limit = 100 }).rows) do if r.eve
 local stop_rows = select(2, trains.event_state())
 check(fuel_rows == 1 and stop_rows[#stop_rows].event == "no_fuel", "a dry train standing still is noted once")
 
+-- Alerts a player would see, from the trains themselves (a server-owned body
+-- has no player alerts).
+local alerts, read_trains = trains.alerts({ index = 1 }, {})
+check(read_trains == 1 and alerts.train_out_of_fuel and alerts.train_out_of_fuel.count == 1
+  and alerts.train_out_of_fuel.name == "locomotive" and alerts.train_no_path == nil,
+  "a dry standing train is a train_out_of_fuel alert")
+train.state = defines.train_state.no_path
+alerts = trains.alerts({ index = 1 }, {})
+check(alerts.train_no_path and alerts.train_no_path.count == 1 and alerts.train_no_path.position ~= nil
+  and alerts.train_out_of_fuel == nil, "a train with no path is a train_no_path alert")
+train.state = defines.train_state.on_the_path
+
 -- Schedule step.
 local spec = trains.schedule_action
 local ok_v = pcall(spec.validate, { train = 21, x = 0, y = 0, mode = "automatic" }, 1)

@@ -8,10 +8,11 @@ import { commands, definitions, groups } from "./gameCommands.js";
 import { GameOperations } from "./gameApi.js";
 import { registerGameOperations } from "./mcp/server.js";
 import { diagnoseConfig } from "./config.js";
-import { planSummary, schemaView, toolError } from "./gameCliOutput.js";
+import { schemaView, toolError } from "./gameCliOutput.js";
+import { directionsToNumbers, parseDirectionFlag, withDirectionNames } from "./cliDirections.js";
 
 type Data = Record<string, unknown>;
-type Field = {type?: string; enum?: string[]; default?: unknown; items?: Field; anyOf?: Field[]; oneOf?: Field[]};
+type Field = {type?: string; enum?: string[]; default?: unknown; items?: Field; anyOf?: Field[]; oneOf?: Field[]; maxItems?: number; minimum?: number; maximum?: number};
 const configDir = join(homedir(), ".config", "factorio-cli");
 export const gameHelp = "Game commands: " + groups.join(", ") + "\nRun factorio-codex <group> --help or <group> <command> --help.";
 const positionals: Record<string, string> = {"plan wait":"plan_id", "plan status":"plan_id", "plan cancel":"plan_id",
@@ -82,7 +83,7 @@ export async function gameClient(argv: string[]) {
   registerGameOperations(ops, async () => { throw new Error("Offline command catalog"); }, diagnoseConfig, "full", undefined, "pilot");
   const members = Object.keys(commands).filter(key => key.startsWith(group + " "));
   if (group === "plan") members.push("plan wait");
-  const describe = (key: string) => key === "plan wait" ? "Wait for a submitted plan and summarize its outcome."
+  const describe = (key: string) => key === "plan wait" ? "Wait for a submitted plan to end and print the same answer as plan status (outcomes included); exit code 2 unless it completed."
     : definitions[key]![1];
   if (!verb || verb === "--help" || verb === "-h") {
     console.log(members.map(key => key + "  " + describe(key)).join("\n"));
@@ -103,8 +104,11 @@ export async function gameClient(argv: string[]) {
     console.log("Usage: factorio-codex " + key + (positional ? " [" + positional + "]" : filePlan ? " [FILE|-]" : "") + " [options]\n" + (flags.includes("--full") && !wait ? op.description : describe(key)));
     for (const [name, field] of Object.entries(props)) {
       if (wait && name !== "plan_id") continue;
-      const hint = field.enum?.join("|") ?? (field.type === "array" ? (field.items?.type ?? "JSON") + "[]" : field.type ?? field.anyOf?.map(choice => choice.type).join("|") ?? "JSON");
-      console.log("  --" + name.replaceAll("_","-") + " <" + hint + ">" + (schema.required?.includes(name) ? " (required)" : ""));
+      const hint = name === "direction" && !field.enum ? "0-15|N|NE|E|SE|S|SW|W|NW|NNE|..."
+        : name === "directions" ? "0-15|N|NE|E|...[]" : field.enum?.join("|") ?? (field.type === "array" ? (field.items?.type ?? "JSON") + "[]" : field.type ?? field.anyOf?.map(choice => choice.type).join("|") ?? "JSON");
+      const limits = name === "direction" ? "" : [field.maxItems !== undefined ? "at most " + field.maxItems : "",
+        field.minimum !== undefined && field.maximum !== undefined ? field.minimum + "-" + field.maximum : ""].filter(Boolean).join(", ");
+      console.log("  --" + name.replaceAll("_","-") + " <" + hint + ">" + (limits ? " (" + limits + ")" : "") + (schema.required?.includes(name) ? " (required)" : ""));
     }
     if (textMap) console.log("  --text          Print the map and its legend as plain text");
     console.log("  --input FILE|-  Read a JSON argument object\n  --schema        Print input schema" +
@@ -145,20 +149,23 @@ export async function gameClient(argv: string[]) {
     let value = flags[i+1];
     if (props[name]?.type === "boolean" && (value === undefined || value.startsWith("--"))) value = "true";
     else { i++; if (value === undefined || value.startsWith("--")) throw new Error(flag + " needs a value"); }
-    put(name, parseValue(value, props[name]!));
+    put(name, parseDirectionFlag(name, value) ?? parseValue(value, props[name]!));
   }
   if (wait) Object.assign(args, {wait_until:"terminal",timeout_seconds:25});
+  // Compass names (N, NE, E, ..., NNE) become defines.direction numbers.
+  Object.assign(args, directionsToNumbers({...args}));
   const valid = op.inputSchema.safeParse(args);
   if (!valid.success) throw new Error(valid.error.issues.slice(0,3).map(i => i.path.join(".") + " " + i.message).join(", "));
   for (;;) {
     const {ok, data} = await post(path, args);
     if (wait && data.plan_id === args.plan_id && data.terminal === true) {
-      console.log(JSON.stringify(planSummary(data, full)));
+      // The same answer plan status gives, wherever the output goes.
+      console.log(JSON.stringify(withDirectionNames(data)));
       if (data.status !== "completed") process.exitCode = 2;
       return;
     }
     if (!ok) { console.error(JSON.stringify(full ? data : toolError(data))); process.exitCode = 1; return; }
-    if (!wait) { console.log(text ? mapText(data) : JSON.stringify(data)); return; }
+    if (!wait) { console.log(text ? mapText(data) : JSON.stringify(withDirectionNames(data))); return; }
     if (data.plan_id !== args.plan_id || !["queued","running","waiting"].includes(String(data.status))) throw new Error("Unexpected plan response");
   }
 }

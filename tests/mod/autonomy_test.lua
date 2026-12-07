@@ -992,6 +992,16 @@ do
   check(unreadable.alerts == nil and unreadable.alerts_unavailable == "alerts are off",
     "alerts that cannot be read say why instead of showing none")
   worst.stub.require_present = worst.plain_present
+  -- A server-owned body has no player: train alerts come from the trains.
+  local saved_manager, saved_states = game.train_manager, defines.train_state
+  defines.train_state = saved_states or { no_path = 3 }
+  local front = { name = "locomotive", position = { x = 7, y = 9 } }
+  game.train_manager = { get_trains = function() return { { id = 4, state = defines.train_state.no_path, front_stock = front } } end }
+  local playerless = factory_status.factory_status({ sections = { "alerts" } })
+  game.train_manager, defines.train_state = saved_manager, saved_states
+  check(playerless.alerts and #playerless.alerts == 1 and playerless.alerts[1].type == "train_no_path"
+    and playerless.alerts[1].count == 1 and playerless.alerts[1].position.x == 7 and playerless.alerts_unavailable == nil,
+    "without a player the trains give the train alerts")
 end
 
 -- A machine mined while a refresh is still identifying the snapshot is left

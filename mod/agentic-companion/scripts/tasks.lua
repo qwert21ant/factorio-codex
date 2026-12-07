@@ -909,6 +909,13 @@ function M.queue_plan(params, upkeep_selection)
     local ok, bill = pcall(supply.hand_craft, body, wants)
     hand_craft = ok and bill or nil
   end
+  -- warnings: steps likely to fall short before they run (get_items with
+  -- craft false beyond carried and stocked counts: supply.take_only_warnings).
+  local warnings
+  if source ~= "upkeep" and body and body.valid then
+    local ok, rows = pcall(supply.take_only_warnings, body, params.steps)
+    warnings = ok and #rows > 0 and rows or nil
+  end
   local plan_id = assign(plan)
   if key then
     local keys = storage.tasks.client_keys or {}
@@ -917,7 +924,8 @@ function M.queue_plan(params, upkeep_selection)
     if #keys > M.MAX_CLIENT_KEYS then table.remove(keys, 1) end
   end
   return { plan_id = plan_id, after_plan_id = predecessor, body_idle_ticks = body_idle_ticks,
-    human_control = plan.human_control, tick = game.tick, needs = next(needs) and needs or nil, hand_craft = hand_craft }
+    human_control = plan.human_control, tick = game.tick, needs = next(needs) and needs or nil, hand_craft = hand_craft,
+    warnings = warnings }
 end
 local function plan_payload(plan)
   local c = companion.get()
