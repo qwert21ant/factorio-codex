@@ -16,7 +16,9 @@ type Field = {type?: string; enum?: string[]; default?: unknown; items?: Field; 
 const configDir = join(homedir(), ".config", "factorio-cli");
 export const gameHelp = "Game commands: " + groups.join(", ") + "\nRun factorio-codex <group> --help or <group> <command> --help.";
 const positionals: Record<string, string> = {"plan wait":"plan_id", "plan status":"plan_id", "plan cancel":"plan_id",
-  "belt result":"measurement_id", "research start":"technology", "catalog search":"query"};
+  "belt result":"measurement_id", "research start":"technology", "catalog search":"query", "catalog describe":"names"};
+// Positional words of these commands make one phrase: catalog search electronic circuit.
+const phrases = new Set(["catalog search"]);
 
 async function post(path: string, args: Data): Promise<{ok:boolean; data:Data}> {
   const file = join(configDir, "url");
@@ -101,7 +103,8 @@ export async function gameClient(argv: string[]) {
   // map render --text prints the grid and its legend as plain text.
   const textMap = key === "map render";
   if (flags.includes("--help") || flags.includes("-h")) {
-    console.log("Usage: factorio-codex " + key + (positional ? " [" + positional + "]" : filePlan ? " [FILE|-]" : "") + " [options]\n" + (flags.includes("--full") && !wait ? op.description : describe(key)));
+    const many = positional && (props[positional]?.type === "array" || phrases.has(key)) ? "..." : "";
+    console.log("Usage: factorio-codex " + key + (positional ? " [" + positional + many + "]" : filePlan ? " [FILE|-]" : "") + " [options]\n" + (flags.includes("--full") && !wait ? op.description : describe(key)));
     for (const [name, field] of Object.entries(props)) {
       if (wait && name !== "plan_id") continue;
       const hint = name === "direction" && !field.enum ? "0-15|N|NE|E|SE|S|SW|W|NW|NNE|..."
@@ -111,7 +114,9 @@ export async function gameClient(argv: string[]) {
       console.log("  --" + name.replaceAll("_","-") + " <" + hint + ">" + (limits ? " (" + limits + ")" : "") + (schema.required?.includes(name) ? " (required)" : ""));
     }
     if (textMap) console.log("  --text          Print the map and its legend as plain text");
-    console.log("  --input FILE|-  Read a JSON argument object\n  --schema        Print input schema" +
+    console.log("  --input FILE|-|JSON  Read the argument object from a file, stdin or '{...}'\n" +
+      "  A list option takes a,b or repeats (--names a --names b); an object option takes JSON '{...}'\n" +
+      "  --schema        Print input schema" +
       (props.steps ? " (use --step ACTION for one step)" : "") + "\n  --full          Show complete schema or error details");
     return;
   }
@@ -123,33 +128,46 @@ export async function gameClient(argv: string[]) {
     return;
   }
   const args: Data = Object.create(null);
-  function put(name: string, value: unknown) {
+  // A list given twice on the command line adds up; an input object sets each name once.
+  function put(name: string, value: unknown, adds = false) {
     if (!Object.hasOwn(props, name) || (wait && name !== "plan_id")) throw new Error("Unknown argument: " + name);
-    if (Object.hasOwn(args, name)) throw new Error("Duplicate argument: " + name);
+    if (Object.hasOwn(args, name)) {
+      const before = args[name];
+      if (adds && Array.isArray(before) && Array.isArray(value)) { args[name] = [...before, ...value]; return; }
+      throw new Error("Duplicate argument: " + name);
+    }
     args[name] = value;
   }
+  let text = textMap && flags.includes("--text");
   function load(file: string) {
-    const obj: unknown = JSON.parse(readFileSync(file === "-" ? 0 : file, "utf8"));
+    const source = file.trimStart().startsWith("{") ? file : readFileSync(file === "-" ? 0 : file, "utf8");
+    const obj: unknown = JSON.parse(source);
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("Expected an argument object");
-    for (const [k,v] of Object.entries(obj)) put(k,v);
+    for (const [k,v] of Object.entries(obj)) {
+      if (textMap && k === "text") { text = v === true; continue; }
+      put(k,v);
+    }
   }
-  const text = textMap && flags.includes("--text");
   for (let i=0; i<flags.length; i++) {
     const flag = flags[i]!;
-    if (flag === "--full" || (text && flag === "--text")) continue;
+    if (flag === "--full" || (textMap && flag === "--text")) continue;
     if (flag === "--input" || (filePlan && !flag.startsWith("--"))) {
       const file = flag === "--input" ? flags[++i] : flag;
       if (!file) throw new Error("--input needs FILE or -");
       load(file);
       continue;
     }
-    if (!flag.startsWith("--") && positional) { put(positional, parseValue(flag, props[positional]!)); continue; }
+    if (!flag.startsWith("--") && positional) {
+      if (phrases.has(key) && typeof args[positional] === "string") args[positional] += " " + flag;
+      else put(positional, parseValue(flag, props[positional]!), true);
+      continue;
+    }
     const name = flag.slice(2).replaceAll("-", "_");
     if (!flag.startsWith("--") || !Object.hasOwn(props, name)) throw new Error("Unknown option " + flag + ". See " + key + " --help");
     let value = flags[i+1];
     if (props[name]?.type === "boolean" && (value === undefined || value.startsWith("--"))) value = "true";
     else { i++; if (value === undefined || value.startsWith("--")) throw new Error(flag + " needs a value"); }
-    put(name, parseDirectionFlag(name, value) ?? parseValue(value, props[name]!));
+    put(name, parseDirectionFlag(name, value) ?? parseValue(value, props[name]!), true);
   }
   if (wait) Object.assign(args, {wait_until:"terminal",timeout_seconds:25});
   // Compass names (N, NE, E, ..., NNE) become defines.direction numbers.

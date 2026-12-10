@@ -80,9 +80,11 @@ factorio-codex entity configure --x 45 --y -17 --station '{"name":"Unload","trai
 ```
 
 Group and command help, including argument schemas, works offline. Scalar
-options use kebab-case. String lists accept comma-separated values, and
-nested input accepts JSON. Any command accepts `--input FILE` or
-`--input -` (stdin). Successful calls print JSON on stdout. Errors are
+options use kebab-case. String lists accept comma-separated values or a
+repeated option, and nested input accepts JSON. `catalog describe` takes
+names as plain words (`catalog describe boiler offshore-pump`), and
+`catalog search` joins its words into one query. Any command accepts
+`--input FILE`, `--input -` (stdin) or `--input '{...}'`. Successful calls print JSON on stdout. Errors are
 compact by default; `--full` includes the server's diagnostic. Waiting on
 a plan from a fresh process uses the same ID. `plan wait` prints the same
 answer as `plan status`, outcomes included, wherever stdout goes. A failed,
