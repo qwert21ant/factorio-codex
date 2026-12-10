@@ -717,7 +717,7 @@ describe("registered MCP handler parity with the current Lua protocol", () => {
     expect(queued).toEqual([[{ action: "build_layout", ...layout }], [{ action: "get_items", item: "iron-plate", count: 20 }],
       [{ action: "get_items", item: "iron-gear-wheel", count: 10, craft: false }]]);
     expect(schemas.get_items.safeParse({ item: "iron-plate", count: 1, craft: "no" }).success).toBe(false);
-    expect(Object.keys(handlers)).toHaveLength(67);
+    expect(Object.keys(handlers)).toHaveLength(68);
   });
 });
 

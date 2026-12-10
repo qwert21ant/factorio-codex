@@ -16,6 +16,8 @@ local inserter_rate = require("scripts.inserter_rate")
 local craft = require("scripts.actions.craft")
 local directions = require("scripts.directions")
 local rails = require("scripts.rails")
+local catalog = require("scripts.catalog")
+local research = require("scripts.research")
 
 local M = {}
 
@@ -1106,6 +1108,11 @@ local function fluid_ports(ent)
   return out[1] and out or nil
 end
 
+-- Joules a tick as kilowatts, to three decimals.
+local function kilowatts(joules_per_tick)
+  return math.floor(joules_per_tick * 60 + 0.5) / 1000
+end
+
 local function describe_entity(ent, item_name, force)
   local out = { kind = "entity", entity = ent.name }
 
@@ -1156,10 +1163,24 @@ local function describe_entity(ent, item_name, force)
   if ok and type(v) == "number" then out.mining_speed = v end
   ok, v = pcall(function() return ent.get_crafting_speed() end)
   if ok and type(v) == "number" then out.crafting_speed = v end
+  -- Power in kW (the game counts joules a tick: x 60 / 1000). drain_kw is
+  -- what an electric machine draws even when idle, on top of max_power_kw.
   ok, v = pcall(function() return ent.get_max_energy_usage() end)
-  if ok and type(v) == "number" then out.max_energy_usage = v end
+  if ok and type(v) == "number" and v > 0 then out.max_power_kw = kilowatts(v) end
   ok, v = pcall(function() return ent.get_max_energy_production() end)
-  if ok and type(v) == "number" then out.max_energy_production = v end
+  if ok and type(v) == "number" and v > 0 then out.max_production_kw = kilowatts(v) end
+  if electric then
+    ok, v = pcall(function() return electric.drain end)
+    if ok and type(v) == "number" and v > 0 then out.drain_kw = kilowatts(v) end
+  end
+  -- An electric pole: how far its supply area reaches from its centre (2.5
+  -- covers a 5 x 5 square) and the longest copper wire to another pole.
+  if ent.type == "electric-pole" then
+    ok, v = pcall(function() return ent.get_supply_area_distance() end)
+    if ok and type(v) == "number" then out.supply_area_distance = v end
+    ok, v = pcall(function() return ent.get_max_wire_distance() end)
+    if ok and type(v) == "number" then out.max_wire_distance = v end
+  end
 
   ok, v = pcall(function() return ent.mineable_properties end)
   if ok and type(v) == "table" then
@@ -1357,6 +1378,31 @@ local function describe_item(item)
   return out
 end
 
+local function describe_fluid(fluid)
+  local out = { kind = "fluid", fluid = fluid.name }
+  local ok, value = pcall(function() return fluid.default_temperature end)
+  if ok and type(value) == "number" then out.default_temperature = value end
+  ok, value = pcall(function() return fluid.max_temperature end)
+  if ok and type(value) == "number" then out.max_temperature = value end
+  ok, value = pcall(function() return fluid.fuel_value end)
+  if ok and type(value) == "number" and value > 0 then out.fuel_value = value end
+  return out
+end
+
+-- A technology as research status lists it, and whether the force has it.
+local function describe_technology(technology)
+  local prerequisites = {}
+  for name in pairs(technology.prerequisites or {}) do prerequisites[#prerequisites + 1] = name end
+  local out = research.technology_record(technology.name, technology, prerequisites)
+  out.name = nil
+  out.kind, out.technology, out.researched = "technology", technology.name, technology.researched == true
+  local trigger = research.research_trigger(technology)
+  if trigger then out.trigger = trigger end
+  return out
+end
+
+local DESCRIBE_KINDS = { auto = true, entity = true, recipe = true, item = true, fluid = true, technology = true }
+
 function M.describe_prototype(params)
   local names = params.names
   local kind = params.kind or "auto"
@@ -1368,8 +1414,8 @@ function M.describe_prototype(params)
       "describe_prototype takes at most %d names per call — split the list and call again",
       DESCRIBE_MAX_NAMES))
   end
-  if kind ~= "auto" and kind ~= "entity" and kind ~= "recipe" and kind ~= "item" then
-    error("describe_prototype kind must be auto, entity, recipe, or item")
+  if not DESCRIBE_KINDS[kind] then
+    error("describe_prototype kind must be auto, entity, recipe, item, fluid or technology")
   end
 
   local force = companion.require_present().force
@@ -1379,26 +1425,47 @@ function M.describe_prototype(params)
     if type(name) == "string" then
       local item = prototypes.item[name]
       local placed = item and item.place_result
+      local recipe = prototypes.recipe[name]
+      local fluid = prototypes.fluid and prototypes.fluid[name]
+      local technology = force.technologies and force.technologies[name]
       local key = kind ~= "auto" and (kind .. ":" .. name) or name
-      if kind == "recipe" and prototypes.recipe[name] then
-        out[key] = describe_recipe(prototypes.recipe[name], force)
+      local row
+      if kind == "recipe" and recipe then
+        row = describe_recipe(recipe, force)
       elseif kind == "item" and item then
-        out[key] = describe_item(item)
+        row = describe_item(item)
       elseif kind == "entity" and prototypes.entity[name] then
-        out[key] = describe_entity(prototypes.entity[name], nil, force)
+        row = describe_entity(prototypes.entity[name], nil, force)
       elseif kind == "entity" and placed then
-        out[key] = describe_entity(placed, name, force)
+        row = describe_entity(placed, name, force)
+      elseif kind == "fluid" and fluid then
+        row = describe_fluid(fluid)
+      elseif kind == "technology" and technology then
+        row = describe_technology(technology)
       elseif kind == "auto" and placed then
-        out[key] = describe_entity(placed, name, force)
+        row = describe_entity(placed, name, force)
       elseif kind == "auto" and prototypes.entity[name] then
-        out[key] = describe_entity(prototypes.entity[name], nil, force)
+        row = describe_entity(prototypes.entity[name], nil, force)
       elseif kind == "auto" and item then
-        out[key] = describe_item(item)
-      elseif kind == "auto" and prototypes.recipe[name] then
-        out[key] = describe_recipe(prototypes.recipe[name], force)
+        row = describe_item(item)
+      elseif kind == "auto" and recipe then
+        row = describe_recipe(recipe, force)
+      elseif kind == "auto" and fluid then
+        row = describe_fluid(fluid)
+      elseif kind == "auto" and technology then
+        row = describe_technology(technology)
       else
-        out[key] = { kind = "unknown" }
+        -- Not a name the game has: the closest names it does have.
+        row = { kind = "unknown", did_you_mean = catalog.suggest(name) }
       end
+      -- auto: an item or building made by a recipe of the same name carries
+      -- that recipe, so one call answers what it is and what it costs.
+      if kind == "auto" and recipe and row.kind ~= "recipe" and row.kind ~= "unknown"
+          and row.kind ~= "technology" then
+        row.recipe = describe_recipe(recipe, force)
+        row.recipe.kind = nil
+      end
+      out[key] = row
     end
   end
   return out

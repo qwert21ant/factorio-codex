@@ -60,6 +60,7 @@ export const RPC_METHODS = [
   "train_status",
   "train_history",
   "rail_route",
+  "search_prototypes",
 ] as const;
 
 export type RpcMethod = (typeof RPC_METHODS)[number];

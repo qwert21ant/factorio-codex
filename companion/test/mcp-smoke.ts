@@ -79,7 +79,7 @@ try {
   if (!rotateSchema.direction || rotateSchema.reverse) throw new Error("rotate_entity must expose Lua direction, never reverse");
   const describeSchema = tools.find((tool: any) => tool.name === "describe_prototype")?.inputSchema?.properties ?? {};
   if (describeSchema.names?.maxItems !== 10) throw new Error("describe_prototype must match Lua's 10-name cap");
-  if (JSON.stringify(describeSchema.kind?.enum) !== JSON.stringify(["auto", "entity", "recipe", "item"]) || describeSchema.kind?.default !== "auto") throw new Error("describe_prototype must expose kind auto|entity|recipe|item with auto default");
+  if (JSON.stringify(describeSchema.kind?.enum) !== JSON.stringify(["auto", "entity", "recipe", "item", "fluid", "technology"]) || describeSchema.kind?.default !== "auto") throw new Error("describe_prototype must expose kind auto|entity|recipe|item|fluid|technology with auto default");
   const extractSchema = tools.find((tool: any) => tool.name === "extract_items")?.inputSchema ?? {};
   if ((extractSchema.required ?? []).includes("items")) throw new Error("extract_items must allow omitted items for all=true extraction");
   const planSchema = tools.find((tool: any) => tool.name === "build_plan")?.inputSchema?.properties ?? {};

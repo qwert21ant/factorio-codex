@@ -707,7 +707,7 @@ replacement.
 
 ## MCP tools
 
-The full surface has 67 tools; the read-only surface used by the strategist has 33.
+The full surface has 68 tools; the read-only surface used by the strategist has 34.
 Every read-only result carries `fifo` (`active_plan_id`, `queue_depth`,
 `idle_seconds`, `human_control`). Heavy reads (`map_summary`, a full
 `observe_local`, route and site searches, dry runs, blueprint capture and
@@ -736,7 +736,7 @@ description) run in the game as jobs spread over ticks; the bridge polls
 | `power_history` | both | per network over a window (up to six hours) or `since_tick`: satisfaction min, average and last, short samples, production and demand min, average and max, from the mod's own once-a-second samples (ten minutes) and minute rows (six hours), with the `resolution` used |
 | `map_render` | both | a text map of an area of at most 64 x 64 tiles, two characters a tile, with axes, legend and numbered machines; `layers` adds terrain (liquid, cliffs, trees, rocks) and resources (amount levels, exact amounts in the JSON, also under buildings) |
 | `can_place`, `find_placement` | both | placement checks anywhere charted, on any surface (`surface`), with surface conditions; `find_placement` lists candidates nearest first (a drill's with its `resource_coverage`), and its `fluid` picks the liquid an offshore pump pumps |
-| `production_requirements`, `progression_status`, `describe_prototype` | both | recipe arithmetic with each raw material's `roots` (planet and how it is gathered), `unobtainable` and, with `planet`, `surface_limited` recipes; research; prototypes |
+| `production_requirements`, `progression_status`, `describe_prototype`, `search_prototypes` | both | recipe arithmetic with each raw material's `roots` (planet and how it is gathered), `unobtainable` and, with `planet`, `surface_limited` recipes; research; prototypes (power in kW, pole reach, the same-named recipe, `did_you_mean` for an unknown name) and a search for exact names by word or English title |
 | `plan_status` | both | one exact plan with its queued, started and finished ticks, optionally waiting up to 25 s; a summary row for the last 100 ended plans |
 | `get_items` | full | fetch, craft or gather `count` of an item |
 | `queue_plan`, `run_plan` | full | 1-200 plan steps; `queue_plan` returns at once |
