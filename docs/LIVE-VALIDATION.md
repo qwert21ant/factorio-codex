@@ -1,6 +1,6 @@
 # Live validation
 
-This guide validates release **0.44.0** against a real Factorio game: start a
+This guide validates release **0.44.1** against a real Factorio game: start a
 test server, connect a client, and check the tools and plans live. Offline
 tests (`npm test`) cover the same contracts with fixtures; only a live run
 shows the engine's own behaviour. Earlier live evidence below stays historical
