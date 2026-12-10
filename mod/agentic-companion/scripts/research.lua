@@ -360,6 +360,45 @@ function queue_eta(force)
   return #rows > 0 and rows or nil
 end
 
+-- A technology as progression_status lists it: prerequisites, science per
+-- unit, unit count and time, the recipes it unlocks and its other modifiers.
+local function technology_record(name, technology, prerequisites)
+  table.sort(prerequisites)
+  local science = {}
+  local ok, ingredients = pcall(function() return technology.prototype.research_unit_ingredients end)
+  if ok then
+    for _, ingredient in ipairs(ingredients or {}) do
+      science[#science + 1] = { name = ingredient.name, amount = ingredient.amount }
+    end
+    table.sort(science, function(a, b) return a.name < b.name end)
+  end
+  -- Every other effect is a modifier {type, modifier} in the prototype's
+  -- order (laboratory-speed 0.2, worker-robot-speed ...), as the tech tree
+  -- shows it; absent when there is none.
+  local unlocks, modifiers = {}, {}
+  local effects
+  ok, effects = pcall(function() return technology.prototype.effects end)
+  if ok then
+    for _, effect in ipairs(effects or {}) do
+      if effect.type == "unlock-recipe" then
+        if effect.recipe then unlocks[#unlocks + 1] = effect.recipe end
+      elseif type(effect.type) == "string" then
+        local modifier = effect.modifier
+        if type(modifier) ~= "number" and type(modifier) ~= "boolean" then modifier = nil end
+        modifiers[#modifiers + 1] = { type = effect.type, modifier = modifier }
+      end
+    end
+  end
+  table.sort(unlocks)
+  local record = { name = name, prerequisites = prerequisites, science_requirements = science, unlocks = unlocks,
+    modifiers = #modifiers > 0 and modifiers or nil }
+  ok, record.science_count = pcall(function() return technology.prototype.research_unit_count end)
+  if not ok or type(record.science_count) ~= "number" then record.science_count = nil end
+  record.unit_time_s = M.unit_time_s(technology.prototype)
+  return record
+end
+M.technology_record = technology_record
+
 function M.progression_status()
   local force = companion.require_present().force
   local researched, available, trigger_unlocks, enabled_recipes = {}, {}, {}, {}
@@ -383,41 +422,6 @@ function M.progression_status()
       prerequisites[#prerequisites + 1] = prereq_name
     end
     return true, prerequisites, behind
-  end
-  local function technology_record(name, technology, prerequisites)
-    table.sort(prerequisites)
-    local science = {}
-    local ok, ingredients = pcall(function() return technology.prototype.research_unit_ingredients end)
-    if ok then
-      for _, ingredient in ipairs(ingredients or {}) do
-        science[#science + 1] = { name = ingredient.name, amount = ingredient.amount }
-      end
-      table.sort(science, function(a, b) return a.name < b.name end)
-    end
-    -- Every other effect is a modifier {type, modifier} in the prototype's
-    -- order (laboratory-speed 0.2, worker-robot-speed ...), as the tech tree
-    -- shows it; absent when there is none.
-    local unlocks, modifiers = {}, {}
-    local effects
-    ok, effects = pcall(function() return technology.prototype.effects end)
-    if ok then
-      for _, effect in ipairs(effects or {}) do
-        if effect.type == "unlock-recipe" then
-          if effect.recipe then unlocks[#unlocks + 1] = effect.recipe end
-        elseif type(effect.type) == "string" then
-          local modifier = effect.modifier
-          if type(modifier) ~= "number" and type(modifier) ~= "boolean" then modifier = nil end
-          modifiers[#modifiers + 1] = { type = effect.type, modifier = modifier }
-        end
-      end
-    end
-    table.sort(unlocks)
-    local record = { name = name, prerequisites = prerequisites, science_requirements = science, unlocks = unlocks,
-      modifiers = #modifiers > 0 and modifiers or nil }
-    ok, record.science_count = pcall(function() return technology.prototype.research_unit_count end)
-    if not ok or type(record.science_count) ~= "number" then record.science_count = nil end
-    record.unit_time_s = M.unit_time_s(technology.prototype)
-    return record
   end
   for name, technology in pairs(force.technologies) do
     if technology.researched then researched[#researched + 1] = name

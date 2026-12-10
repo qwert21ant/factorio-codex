@@ -1,9 +1,9 @@
 # Factorio reference
 
 How Factorio's numbers fit together, in this repository's own words: no
-layouts, coordinates, blueprint strings or build orders. Exact values come
-from live reads (`describe_prototype`, `production_requirements`,
-`factory_status`), which win over this file.
+layouts, coordinates, blueprint strings or build orders. Exact names and
+values come from live reads (`search_prototypes`, `describe_prototype`,
+`production_requirements`, `factory_status`), which win over this file.
 
 ## Stock, flow and capacity
 

@@ -113,7 +113,8 @@ check(fuels["item:wood"].kind == "item" and fuels["item:wood"].fuel_value == 200
   "describe_prototype resolves genuine fuel items explicitly and through auto fallback")
 local rates = spatial.describe_prototype({ names = { "burner-mining-drill", "coal" }, kind = "entity" })
 check(rates["entity:burner-mining-drill"].mining_speed == 0.25
-  and rates["entity:burner-mining-drill"].max_energy_usage == 2500
+  and rates["entity:burner-mining-drill"].max_power_kw == 150
+  and rates["entity:burner-mining-drill"].max_energy_usage == nil
   and rates["entity:burner-mining-drill"].crafting_speed == 0.5
   and rates["entity:burner-mining-drill"].burner_effectivity == 0.8
   and rates["entity:burner-mining-drill"].fuel_inventory_size == 1

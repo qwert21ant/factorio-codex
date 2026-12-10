@@ -16,7 +16,7 @@ type Field = {type?: string; enum?: string[]; default?: unknown; items?: Field; 
 const configDir = join(homedir(), ".config", "factorio-cli");
 export const gameHelp = "Game commands: " + groups.join(", ") + "\nRun factorio-codex <group> --help or <group> <command> --help.";
 const positionals: Record<string, string> = {"plan wait":"plan_id", "plan status":"plan_id", "plan cancel":"plan_id",
-  "belt result":"measurement_id", "research start":"technology"};
+  "belt result":"measurement_id", "research start":"technology", "catalog search":"query"};
 
 async function post(path: string, args: Data): Promise<{ok:boolean; data:Data}> {
   const file = join(configDir, "url");
