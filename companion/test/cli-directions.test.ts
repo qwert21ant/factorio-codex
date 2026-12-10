@@ -65,4 +65,31 @@ describe("CLI against a game API", () => {
     expect(bodies[0]!.body).toEqual({ x: 1.5, y: 2.5, direction: 4 });
     expect(JSON.parse(log.mock.calls[0]![0])).toEqual({ status: "completed", direction: 4, direction_name: "E" });
   });
+
+  it("takes the words a bot types without quotes or JSON", async () => {
+    await serve(() => ({ ok: true }));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await gameClient(["catalog", "search", "electronic", "circuit"]);
+    await gameClient(["catalog", "describe", "iron-gear-wheel", "copper-cable", "--kind", "recipe"]);
+    await gameClient(["catalog", "describe", "--names", "iron-gear-wheel", "--names", "copper-cable,small-lamp"]);
+    await gameClient(["catalog", "describe", "--input", '{"names":["assembling-machine-2"]}']);
+    expect(bodies.map(b => b.body)).toEqual([
+      { query: "electronic circuit" },
+      { names: ["iron-gear-wheel", "copper-cable"], kind: "recipe" },
+      { names: ["iron-gear-wheel", "copper-cable", "small-lamp"] },
+      { names: ["assembling-machine-2"] },
+    ]);
+  });
+
+  it("reads map render's text switch from an input object", async () => {
+    await serve(() => ({ lines: ["  -1 . ."], legend: {} }));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await gameClient(["map", "render", "--input", '{"area":{"left_top":{"x":0,"y":0},"right_bottom":{"x":2,"y":1}},"text":true}']);
+    expect(bodies[0]!.body).toEqual({ area: { left_top: { x: 0, y: 0 }, right_bottom: { x: 2, y: 1 } } });
+    expect(log.mock.calls[0]![0]).toContain("Legend:");
+  });
+
+  it("still refuses a second plan id", async () => {
+    await expect(gameClient(["plan", "status", "7", "8"])).rejects.toThrow("Duplicate argument: plan_id");
+  });
 });
